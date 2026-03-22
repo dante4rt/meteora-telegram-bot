@@ -1,4 +1,4 @@
-import axios, { AxiosInstance } from "axios";
+import axios, { AxiosInstance, AxiosError } from "axios";
 import { config } from "../config";
 import type {
   ApiResponse,
@@ -12,6 +12,16 @@ import type {
   DiscoverPool,
   Pagination,
 } from "./types";
+
+function log(level: "info" | "warn" | "error", msg: string, meta?: Record<string, unknown>) {
+  const ts = new Date().toISOString();
+  const prefix = `[${ts}] [API]`;
+  if (meta) {
+    console[level](`${prefix} ${msg}`, meta);
+  } else {
+    console[level](`${prefix} ${msg}`);
+  }
+}
 
 class LPAgentClient {
   private http: AxiosInstance;
@@ -28,16 +38,39 @@ class LPAgentClient {
       headers: { "x-api-key": config.lpAgent.apiKey },
       timeout: 15_000,
     });
+
+    // Request/response logging
+    this.http.interceptors.request.use((req) => {
+      log("info", `>> ${req.method?.toUpperCase()} ${req.url}`, {
+        params: req.params,
+      });
+      return req;
+    });
+
+    this.http.interceptors.response.use(
+      (res) => {
+        log("info", `<< ${res.status} ${res.config.url}`);
+        return res;
+      },
+      (err: AxiosError) => {
+        const status = err.response?.status ?? "NETWORK";
+        const body = err.response?.data;
+        log("error", `<< ${status} ${err.config?.url}`, {
+          message: err.message,
+          body: typeof body === "string" ? body.slice(0, 200) : body,
+        });
+        throw err;
+      },
+    );
   }
 
   // --- Rate limiter ---
 
   private async waitForSlot(): Promise<void> {
     const limit = config.lpAgent.rateLimit;
-    const window = 60_000; // 1 minute in ms
+    const window = 60_000;
     const now = Date.now();
 
-    // Drop timestamps older than the window
     this.requestTimestamps = this.requestTimestamps.filter(
       (t) => now - t < window,
     );
@@ -47,9 +80,9 @@ class LPAgentClient {
       return;
     }
 
-    // Wait until the oldest request in the window expires
     const oldest = this.requestTimestamps[0];
-    const waitMs = window - (now - oldest) + 50; // +50ms buffer
+    const waitMs = window - (now - oldest) + 50;
+    log("warn", `Rate limit hit, queuing request (wait ${waitMs}ms)`);
 
     await new Promise<void>((resolve, reject) => {
       this.queue.push({ resolve, reject });
@@ -65,7 +98,6 @@ class LPAgentClient {
     setTimeout(() => {
       const next = this.queue.shift();
       if (next) {
-        // Clean up old timestamps and record new one
         const now = Date.now();
         this.requestTimestamps = this.requestTimestamps.filter(
           (t) => now - t < 60_000,
@@ -75,7 +107,6 @@ class LPAgentClient {
       }
 
       if (this.queue.length > 0) {
-        // Schedule next drain — recalculate wait from oldest timestamp
         const now = Date.now();
         this.requestTimestamps = this.requestTimestamps.filter(
           (t) => now - t < 60_000,
@@ -97,7 +128,7 @@ class LPAgentClient {
       "/lp-positions/opening",
       { params: { owner } },
     );
-    return data.data;
+    return data.data ?? [];
   }
 
   async getHistoricalPositions(
@@ -110,16 +141,27 @@ class LPAgentClient {
       "/lp-positions/historical",
       { params: { owner, page, limit } },
     );
-    return data.data;
+    const inner = data.data;
+    return {
+      data: inner?.data ?? [],
+      pagination: inner?.pagination ?? {
+        currentPage: 1,
+        totalPages: 0,
+        totalCount: 0,
+        pageSize: limit,
+        hasNextPage: false,
+        hasPreviousPage: false,
+      },
+    };
   }
 
-  async getOverview(owner: string, protocol?: string): Promise<Overview> {
+  async getOverview(owner: string, protocol?: string): Promise<Overview | null> {
     await this.waitForSlot();
     const { data } = await this.http.get<ApiResponse<Overview>>(
       "/lp-positions/overview",
       { params: { owner, protocol } },
     );
-    return data.data;
+    return data.data ?? null;
   }
 
   async getRevenue(
@@ -132,7 +174,7 @@ class LPAgentClient {
       `/lp-positions/revenue/${owner}`,
       { params: { period, range } },
     );
-    return data.data;
+    return data.data ?? [];
   }
 
   async getLogs(position?: string, owner?: string): Promise<PositionLog[]> {
@@ -141,7 +183,7 @@ class LPAgentClient {
       "/lp-positions/logs",
       { params: { position, owner } },
     );
-    return data.data;
+    return data.data ?? [];
   }
 
   async getTokenBalances(owner: string): Promise<TokenBalance[]> {
@@ -150,15 +192,15 @@ class LPAgentClient {
       "/token/balance",
       { params: { owner } },
     );
-    return data.data;
+    return data.data ?? [];
   }
 
-  async getPoolInfo(poolId: string): Promise<PoolInfo> {
+  async getPoolInfo(poolId: string): Promise<PoolInfo | null> {
     await this.waitForSlot();
     const { data } = await this.http.get<ApiResponse<PoolInfo>>(
       `/pools/${poolId}/info`,
     );
-    return data.data;
+    return data.data ?? null;
   }
 
   async discoverPools(params?: {
@@ -172,7 +214,18 @@ class LPAgentClient {
       "/pools/discover",
       { params },
     );
-    return data.data;
+    const inner = data.data;
+    return {
+      data: inner?.data ?? [],
+      pagination: inner?.pagination ?? {
+        currentPage: 1,
+        totalPages: 0,
+        totalCount: 0,
+        pageSize: params?.pageSize ?? 10,
+        hasNextPage: false,
+        hasPreviousPage: false,
+      },
+    };
   }
 }
 

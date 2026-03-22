@@ -14,6 +14,7 @@ export function escapeMarkdown(text: string): string {
 }
 
 export function formatNumber(n: number, decimals = 2): string {
+  if (n == null || isNaN(n)) return "0.00";
   const parts = Math.abs(n).toFixed(decimals).split(".");
   parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   const sign = n < 0 ? "-" : "";
@@ -25,38 +26,66 @@ export function formatUsd(n: number): string {
 }
 
 export function formatPercent(n: number): string {
+  if (n == null || isNaN(n)) return "0.00%";
   const sign = n >= 0 ? "+" : "";
   return `${sign}${formatNumber(n, 2)}%`;
 }
 
-// -- Position formatting --
+function formatAge(ageHour: number, ageStr?: string): string {
+  // If API gives us a readable string like "3 hours", use it
+  if (ageStr && ageStr.length > 1 && isNaN(Number(ageStr))) return ageStr;
+  // Otherwise format from hours
+  if (ageHour < 1) return `${Math.round(ageHour * 60)}m`;
+  if (ageHour < 24) return `${formatNumber(ageHour, 1)}h`;
+  const days = Math.floor(ageHour / 24);
+  const hours = Math.round(ageHour % 24);
+  return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+}
+
+function formatDate(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  } catch {
+    return iso;
+  }
+}
 
 function rangeIndicator(inRange: boolean): string {
   return inRange ? "[IN RANGE]" : "[OUT OF RANGE]";
 }
 
+function safe(val: unknown, fallback = "N/A"): string {
+  if (val == null || (typeof val === "number" && isNaN(val))) return fallback;
+  return String(val);
+}
+
+// -- Position formatting --
+
 export function formatPosition(p: Position): string {
-  const pair = escapeMarkdown(p.pairName);
-  const strategy = escapeMarkdown(p.strategyType);
-  const age = escapeMarkdown(p.age);
-  const value = escapeMarkdown(formatUsd(p.currentValue));
-  const pnlPct = escapeMarkdown(formatPercent(p.pnl.percent));
-  const pnlVal = escapeMarkdown(formatUsd(p.pnl.value));
-  const unclaimed = escapeMarkdown(formatUsd(p.uncollectedFee));
-  const dpr = escapeMarkdown(formatPercent(p.dpr));
+  const pair = escapeMarkdown(p.pairName || `${p.tokenName0 || "?"}/${p.tokenName1 || "?"}`);
+  const strategy = escapeMarkdown(p.strategyType || "N/A");
+  const age = escapeMarkdown(formatAge(p.ageHour, p.age));
+  const value = escapeMarkdown(formatUsd(p.currentValue ?? p.value ?? 0));
+  const pnlPct = escapeMarkdown(formatPercent(p.pnl?.percent ?? 0));
+  const pnlVal = escapeMarkdown(formatUsd(p.pnl?.value ?? 0));
+  const unclaimed = escapeMarkdown(formatUsd(p.uncollectedFee ?? p.unCollectedFee ?? 0));
+  const dpr = escapeMarkdown(formatPercent(p.dpr ?? 0));
   const range = escapeMarkdown(rangeIndicator(p.inRange));
+  const pool = escapeMarkdown(p.pool ? p.pool.slice(0, 8) + "..." : "N/A");
 
   const priceLow =
-    p.priceRange.length >= 1
+    p.priceRange?.length >= 1
       ? escapeMarkdown(formatNumber(p.priceRange[0], 6))
       : escapeMarkdown("N/A");
   const priceHigh =
-    p.priceRange.length >= 2
+    p.priceRange?.length >= 2
       ? escapeMarkdown(formatNumber(p.priceRange[1], 6))
       : escapeMarkdown("N/A");
 
   const lines = [
     `*${pair}* \\| ${strategy}`,
+    `Pool: \`${pool}\``,
     `Age: ${age}`,
     `Value: ${value}`,
     `PnL: ${pnlPct} \\(${pnlVal}\\)`,
@@ -70,7 +99,7 @@ export function formatPosition(p: Position): string {
 }
 
 export function formatPositions(positions: Position[]): string {
-  if (positions.length === 0) {
+  if (!positions || positions.length === 0) {
     return escapeMarkdown("No open positions.");
   }
 
@@ -85,27 +114,34 @@ export function formatPositions(positions: Position[]): string {
 
 // -- Overview formatting --
 
-export function formatOverview(overview: Overview): string {
+export function formatOverview(overview: Overview | null): string {
+  if (!overview) return escapeMarkdown("No overview data available.");
+
   const esc = escapeMarkdown;
+  const safeUsd = (v: unknown) => esc(formatUsd(typeof v === "number" ? v : 0));
+  const safePct = (v: unknown) => esc(formatPercent(typeof v === "number" ? v : 0));
+
+  const totalFee = overview.total_fee;
+  const totalPnl = overview.total_pnl;
+  const winRate = overview.win_rate;
 
   const lines = [
     `*Portfolio Overview*`,
     ``,
-    `Total Inflow: ${esc(formatUsd(overview.total_inflow))}`,
-    `Total Outflow: ${esc(formatUsd(overview.total_outflow))}`,
-    `Total Fee \\(ALL\\): ${esc(formatUsd(overview.total_fee.ALL))}`,
-    `Total PnL \\(ALL\\): ${esc(formatUsd(overview.total_pnl.ALL))}`,
-    `Total PnL \\(7D\\): ${esc(formatUsd(overview.total_pnl["7D"]))}`,
-    `Total PnL \\(1M\\): ${esc(formatUsd(overview.total_pnl["1M"]))}`,
+    `Total Inflow: ${safeUsd(overview.total_inflow)}`,
+    `Total Outflow: ${safeUsd(overview.total_outflow)}`,
+    `Total Fee: ${safeUsd(totalFee?.ALL ?? totalFee)}`,
+    `Total PnL \\(ALL\\): ${safeUsd(totalPnl?.ALL ?? totalPnl)}`,
+    `Total PnL \\(7D\\): ${safeUsd(totalPnl?.["7D"])}`,
+    `Total PnL \\(1M\\): ${safeUsd(totalPnl?.["1M"])}`,
     ``,
-    `APR: ${esc(formatPercent(overview.apr))}`,
-    `ROI: ${esc(formatPercent(overview.roi))}`,
-    `Win Rate \\(ALL\\): ${esc(formatPercent(overview.win_rate.ALL))}`,
+    `APR: ${safePct(overview.apr)}`,
+    `ROI: ${safePct(overview.roi)}`,
+    `Win Rate: ${safePct(winRate?.ALL ?? winRate)}`,
     ``,
-    `Opening LPs: ${esc(String(overview.opening_lp))}`,
-    `Closed LPs \\(ALL\\): ${esc(String(overview.closed_lp.ALL))}`,
-    `Total Pools: ${esc(String(overview.total_pool))}`,
-    `Avg Age: ${esc(formatNumber(overview.avg_age_hour, 1))}h`,
+    `Opening LPs: ${esc(safe(overview.opening_lp, "0"))}`,
+    `Total Pools: ${esc(safe(overview.total_pool, "0"))}`,
+    `Avg Age: ${esc(formatNumber(overview.avg_age_hour ?? 0, 1))}h`,
   ];
 
   return lines.join("\n");
@@ -114,7 +150,7 @@ export function formatOverview(overview: Overview): string {
 // -- Revenue formatting --
 
 export function formatRevenue(entries: RevenueEntry[]): string {
-  if (entries.length === 0) {
+  if (!entries || entries.length === 0) {
     return escapeMarkdown("No revenue data available.");
   }
 
@@ -122,11 +158,11 @@ export function formatRevenue(entries: RevenueEntry[]): string {
   const header = `*Revenue Summary*\n`;
 
   const rows = entries.map((e) => {
-    const date = esc(e.close_day);
-    const pnl = esc(formatUsd(e.sum));
-    const cumulative = esc(formatUsd(e.cumulative_pnl));
-    const pct = esc(formatPercent(e.pnl_percent));
-    return `${date}: ${pnl} \\(${pct}\\) \\| Cumulative: ${cumulative}`;
+    const date = esc(formatDate(e.close_day));
+    const pnl = esc(formatUsd(e.sum ?? 0));
+    const cumulative = esc(formatUsd(e.cumulative_pnl ?? 0));
+    const pct = esc(formatPercent(e.pnl_percent ?? 0));
+    return `${date}: ${pnl} \\(${pct}\\) \\| Cum: ${cumulative}`;
   });
 
   return header + "\n" + rows.join("\n");
@@ -135,22 +171,22 @@ export function formatRevenue(entries: RevenueEntry[]): string {
 // -- Balance formatting --
 
 export function formatBalance(balances: TokenBalance[]): string {
-  if (balances.length === 0) {
+  if (!balances || balances.length === 0) {
     return escapeMarkdown("No token balances found.");
   }
 
   const esc = escapeMarkdown;
   const header = `*Wallet Balances*\n`;
 
-  const total = balances.reduce((sum, b) => sum + b.balanceInUsd, 0);
+  const total = balances.reduce((sum, b) => sum + (b.balanceInUsd ?? 0), 0);
 
   const rows = balances
-    .filter((b) => b.balanceInUsd > 0.01)
-    .sort((a, b) => b.balanceInUsd - a.balanceInUsd)
+    .filter((b) => (b.balanceInUsd ?? 0) > 0.01)
+    .sort((a, b) => (b.balanceInUsd ?? 0) - (a.balanceInUsd ?? 0))
     .map((b) => {
-      const symbol = esc(b.symbol);
-      const amount = esc(formatNumber(b.balance, 4));
-      const usd = esc(formatUsd(b.balanceInUsd));
+      const symbol = esc(b.symbol || "???");
+      const amount = esc(formatNumber(b.balance ?? 0, 4));
+      const usd = esc(formatUsd(b.balanceInUsd ?? 0));
       return `${symbol}: ${amount} \\(${usd}\\)`;
     });
 
@@ -161,24 +197,33 @@ export function formatBalance(balances: TokenBalance[]): string {
 
 // -- Pool formatting --
 
-export function formatPoolInfo(pool: PoolInfo): string {
+export function formatPoolInfo(pool: PoolInfo | null): string {
+  if (!pool) return escapeMarkdown("Pool not found.");
+
   const esc = escapeMarkdown;
 
-  const tokenNames = pool.tokenInfo.map((t) => t.symbol).join("/");
+  const tokenNames = pool.tokenInfo?.map((t) => t.symbol).join("/") ?? "Unknown";
   const fee = pool.feeInfo;
 
   const lines = [
     `*Pool: ${esc(tokenNames)}*`,
     ``,
-    `Type: ${esc(pool.type)}`,
-    `Base Fee: ${esc(formatPercent(fee.baseFeeRatePercentage))}`,
-    `Max Fee: ${esc(formatPercent(fee.maxFeeRatePercentage))}`,
-    `Protocol Fee: ${esc(formatPercent(fee.protocolFeePercentage))}`,
-    `Dynamic Fee: ${esc(fee.dynamicFee ? "Yes" : "No")}`,
-    ``,
-    `Liquidity X: ${esc(formatNumber(pool.amountX, 4))}`,
-    `Liquidity Y: ${esc(formatNumber(pool.amountY, 4))}`,
+    `Type: ${esc(pool.type || "N/A")}`,
   ];
+
+  if (fee) {
+    lines.push(
+      `Base Fee: ${esc(formatPercent(fee.baseFeeRatePercentage ?? 0))}`,
+      `Max Fee: ${esc(formatPercent(fee.maxFeeRatePercentage ?? 0))}`,
+      `Dynamic Fee: ${esc(fee.dynamicFee ? "Yes" : "No")}`,
+    );
+  }
+
+  lines.push(
+    ``,
+    `Liquidity X: ${esc(formatNumber(pool.amountX ?? 0, 4))}`,
+    `Liquidity Y: ${esc(formatNumber(pool.amountY ?? 0, 4))}`,
+  );
 
   return lines.join("\n");
 }
@@ -186,7 +231,7 @@ export function formatPoolInfo(pool: PoolInfo): string {
 // -- Discover pools formatting --
 
 export function formatDiscoverPools(pools: DiscoverPool[]): string {
-  if (pools.length === 0) {
+  if (!pools || pools.length === 0) {
     return escapeMarkdown("No pools found.");
   }
 
@@ -195,15 +240,15 @@ export function formatDiscoverPools(pools: DiscoverPool[]): string {
 
   const rows = pools.map((p, i) => {
     const idx = esc(String(i + 1));
-    const pair = esc(`${p.token0_symbol}/${p.token1_symbol}`);
-    const vol = esc(formatUsd(p.vol_24h));
-    const tvl = esc(formatUsd(p.tvl));
-    const binStep = esc(String(p.bin_step));
+    const pair = esc(`${p.token0_symbol || "?"}/${p.token1_symbol || "?"}`);
+    const vol = esc(formatUsd(p.vol_24h ?? 0));
+    const tvl = esc(formatUsd(p.tvl ?? 0));
+    const binStep = esc(String(p.bin_step ?? "N/A"));
 
     return [
       `${idx}\\. *${pair}* \\| Bin Step: ${binStep}`,
       `   Vol 24h: ${vol} \\| TVL: ${tvl}`,
-      `   Pool: \`${esc(p.pool)}\``,
+      `   Pool: \`${esc(p.pool || "N/A")}\``,
     ].join("\n");
   });
 

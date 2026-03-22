@@ -1,13 +1,10 @@
 import { Context } from "grammy";
 import { lpAgentClient } from "../../api/client";
-import {
-  formatDiscoverPools,
-  formatPoolInfo,
-  escapeMarkdown,
-} from "../formatters";
+import { formatDiscoverPools, formatPoolInfo, escapeMarkdown } from "../formatters";
 
 export async function handleDiscover(ctx: Context): Promise<void> {
   try {
+    console.info("[CMD] /discover requested");
     const result = await lpAgentClient.discoverPools({
       sortBy: "vol_24h",
       pageSize: 5,
@@ -15,9 +12,10 @@ export async function handleDiscover(ctx: Context): Promise<void> {
 
     const message = formatDiscoverPools(result.data);
     await ctx.reply(message, { parse_mode: "MarkdownV2" });
+    console.info(`[CMD] /discover replied with ${result.data.length} pool(s)`);
   } catch (error) {
-    const errMsg =
-      error instanceof Error ? error.message : "Unknown error occurred";
+    const errMsg = error instanceof Error ? error.message : "Unknown error";
+    console.error("[CMD] /discover failed:", errMsg);
     await ctx.reply(`Failed to discover pools: ${errMsg}`);
   }
 }
@@ -36,12 +34,13 @@ export async function handlePool(ctx: Context): Promise<void> {
       return;
     }
 
+    console.info(`[CMD] /pool requested for ${poolAddress}`);
     const pool = await lpAgentClient.getPoolInfo(poolAddress);
     const message = formatPoolInfo(pool);
     await ctx.reply(message, { parse_mode: "MarkdownV2" });
   } catch (error) {
-    const errMsg =
-      error instanceof Error ? error.message : "Unknown error occurred";
+    const errMsg = error instanceof Error ? error.message : "Unknown error";
+    console.error("[CMD] /pool failed:", errMsg);
     await ctx.reply(`Failed to fetch pool info: ${errMsg}`);
   }
 }

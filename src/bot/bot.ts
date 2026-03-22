@@ -8,6 +8,13 @@ import { escapeMarkdown } from "./formatters";
 export function createBot(): Bot {
   const bot = new Bot(config.telegram.botToken);
 
+  bot.on("message", (ctx, next) => {
+    const from = ctx.from?.username ?? ctx.from?.id ?? "unknown";
+    const text = ctx.message?.text ?? "(non-text)";
+    console.info(`[Bot] Message from ${from}: ${text}`);
+    return next();
+  });
+
   bot.command("start", async (ctx) => {
     const welcome = [
       `*Meteora LP Monitor*`,
@@ -51,7 +58,7 @@ export function createBot(): Bot {
   });
 
   bot.catch((err) => {
-    console.error("Bot error:", err.error);
+    console.error("[Bot] Unhandled error:", err.error);
   });
 
   return bot;

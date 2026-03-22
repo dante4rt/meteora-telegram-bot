@@ -5,29 +5,22 @@ import { formatPositions, formatPosition } from "../formatters";
 
 export async function handlePositions(ctx: Context): Promise<void> {
   try {
+    console.info("[CMD] /positions requested");
     const positions = await lpAgentClient.getOpenPositions(config.wallet);
-
-    if (positions.length === 0) {
-      await ctx.reply("No open positions\\.", { parse_mode: "MarkdownV2" });
-      return;
-    }
-
     const message = formatPositions(positions);
     await ctx.reply(message, { parse_mode: "MarkdownV2" });
+    console.info(`[CMD] /positions replied with ${positions.length} position(s)`);
   } catch (error) {
-    const errMsg =
-      error instanceof Error ? error.message : "Unknown error occurred";
+    const errMsg = error instanceof Error ? error.message : "Unknown error";
+    console.error("[CMD] /positions failed:", errMsg);
     await ctx.reply(`Failed to fetch positions: ${errMsg}`);
   }
 }
 
 export async function handleHistory(ctx: Context): Promise<void> {
   try {
-    const result = await lpAgentClient.getHistoricalPositions(
-      config.wallet,
-      1,
-      10,
-    );
+    console.info("[CMD] /history requested");
+    const result = await lpAgentClient.getHistoricalPositions(config.wallet, 1, 10);
     const positions = result.data;
 
     if (positions.length === 0) {
@@ -43,9 +36,10 @@ export async function handleHistory(ctx: Context): Promise<void> {
       .join("\n\n");
 
     await ctx.reply(header + body, { parse_mode: "MarkdownV2" });
+    console.info(`[CMD] /history replied with ${positions.length} position(s)`);
   } catch (error) {
-    const errMsg =
-      error instanceof Error ? error.message : "Unknown error occurred";
+    const errMsg = error instanceof Error ? error.message : "Unknown error";
+    console.error("[CMD] /history failed:", errMsg);
     await ctx.reply(`Failed to fetch history: ${errMsg}`);
   }
 }
