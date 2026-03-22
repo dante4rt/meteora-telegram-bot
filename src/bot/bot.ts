@@ -3,6 +3,7 @@ import { config } from "../config";
 import { handlePositions, handleHistory } from "./commands/positions";
 import { handleOverview, handleRevenue, handleBalance } from "./commands/overview";
 import { handleDiscover, handlePool } from "./commands/discover";
+import { handleClose, handleCloseCallback } from "./commands/close";
 import { escapeMarkdown } from "./formatters";
 
 export function createBot(): Bot {
@@ -28,6 +29,7 @@ export function createBot(): Bot {
       `/balance \\- Wallet token balances`,
       `/discover \\- Top pools by volume`,
       `/pool \\<address\\> \\- Pool details`,
+      `/close \\- Close a position \\(swap to SOL\\)`,
       `/alerts \\- Current alert thresholds`,
     ];
 
@@ -41,6 +43,16 @@ export function createBot(): Bot {
   bot.command("balance", handleBalance);
   bot.command("discover", handleDiscover);
   bot.command("pool", handlePool);
+  bot.command("close", handleClose);
+
+  // Handle inline keyboard callbacks for /close flow
+  bot.on("callback_query:data", async (ctx, next) => {
+    const data = ctx.callbackQuery.data;
+    if (data.startsWith("close_")) {
+      return handleCloseCallback(ctx);
+    }
+    return next();
+  });
 
   bot.command("alerts", async (ctx) => {
     const a = config.alerts;

@@ -219,3 +219,38 @@ export interface FlatPaginatedResponse<T> {
   data: T[];
   pagination: Pagination;
 }
+
+// -- Zap-Out types --
+
+export interface ZapOutQuote {
+  [key: string]: unknown; // Quote data varies by output token combination
+}
+
+export interface ZapOutTxRequest {
+  position_id: string;
+  bps: number;
+  owner: string;
+  slippage_bps: number;
+  output: "allToken0" | "allToken1" | "both" | "allBaseToken";
+  provider?: "OKX" | "JUPITER_ULTRA";
+  type?: "meteora" | "meteora_damm_v2";
+}
+
+export interface ZapOutTxResponse {
+  lastValidBlock: number;
+  closeTxs: string[];
+  swapTxs: string[];
+  closeTxsWithJito: string[];
+  swapTxsWithJito: string[];
+}
+
+export interface ZapOutLandRequest {
+  lastValidBlockHeight: number;
+  closeTxsWithJito: string[];
+  swapTxsWithJito?: string[];
+}
+
+export interface ZapOutLandResponse {
+  method: string;
+  signature: string;
+}

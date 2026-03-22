@@ -12,6 +12,11 @@ import type {
   PoolInfo,
   DiscoverPool,
   Pagination,
+  ZapOutQuote,
+  ZapOutTxRequest,
+  ZapOutTxResponse,
+  ZapOutLandRequest,
+  ZapOutLandResponse,
 } from "./types";
 
 function log(level: "info" | "warn" | "error", msg: string, meta?: Record<string, unknown>) {
@@ -229,6 +234,34 @@ class LPAgentClient {
         hasPreviousPage: false,
       },
     };
+  }
+  // --- Zap-Out methods ---
+
+  async getZapOutQuote(positionId: string, bps: number): Promise<ZapOutQuote> {
+    await this.waitForSlot();
+    const { data } = await this.http.post<ApiResponse<ZapOutQuote>>(
+      "/position/decrease-quotes",
+      { id: positionId, bps },
+    );
+    return data.data ?? {};
+  }
+
+  async generateZapOutTx(params: ZapOutTxRequest): Promise<ZapOutTxResponse> {
+    await this.waitForSlot();
+    const { data } = await this.http.post<ApiResponse<ZapOutTxResponse>>(
+      "/position/decrease-tx",
+      params,
+    );
+    return data.data;
+  }
+
+  async submitZapOut(params: ZapOutLandRequest): Promise<ZapOutLandResponse> {
+    await this.waitForSlot();
+    const { data } = await this.http.post<ApiResponse<ZapOutLandResponse>>(
+      "/position/landing-decrease-tx",
+      params,
+    );
+    return data.data;
   }
 }
 

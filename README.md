@@ -1,6 +1,6 @@
 # Meteora Telegram Bot
 
-Telegram bot that monitors your Meteora DLMM LP positions and sends alerts when thresholds are crossed. Powered by the [LP Agent API](https://docs.lpagent.io).
+Telegram bot for monitoring and managing Meteora DLMM LP positions. View positions, track PnL, get alerts, and close positions -- all from Telegram. Powered by [LP Agent API](https://docs.lpagent.io).
 
 ## Commands
 
@@ -13,18 +13,31 @@ Telegram bot that monitors your Meteora DLMM LP positions and sends alerts when 
 | `/balance` | Wallet token balances |
 | `/discover` | Top 5 pools by 24h volume |
 | `/pool <addr>` | Pool details (fees, liquidity, type) |
+| `/close` | Close a position and swap to SOL |
 | `/alerts` | Current alert thresholds |
+
+## Close Position
+
+`/close` walks you through an interactive flow:
+
+1. Shows your open positions as buttons
+2. Tap a position to see a quote
+3. Confirm to execute -- closes 100%, swaps to SOL via Jupiter
+4. Returns a Solscan transaction link
+
+> [!CAUTION]
+> `/close` executes a real on-chain transaction. Double-check the position before confirming. There is no undo.
 
 ## Alerts
 
-The bot checks your positions on a cron interval and notifies you when:
+The bot checks positions on a cron interval and notifies when:
 
 - PnL crosses upper/lower thresholds
 - Position goes out of range (or back in)
 - Unclaimed fees hit a milestone
 - DPR drops below minimum
 
-No open positions = no alerts, the monitor just idles.
+No open positions = no alerts, the monitor idles.
 
 ## Setup
 
@@ -79,7 +92,7 @@ docker run -d --env-file .env --name meteora-bot meteora-bot
 ```
 
 > [!NOTE]
-> Free tier is limited to 5 requests per minute. The bot queues requests automatically so you won't hit rate limit errors, but responses may be slightly delayed under heavy use.
+> Free tier is limited to 5 requests per minute. The bot queues requests automatically, but responses may be slightly delayed under heavy use.
 
 > [!WARNING]
 > Never commit your `.env` file. It contains your API keys and wallet address.
@@ -91,7 +104,7 @@ The API client tracks request timestamps and queues anything beyond 5 RPM. The a
 ## Stack
 
 - [grammY](https://grammy.dev) -- Telegram bot framework
-- [LP Agent API](https://docs.lpagent.io) -- Meteora DLMM data
+- [LP Agent API](https://docs.lpagent.io) -- Meteora DLMM data + zap-out
 - TypeScript, node-cron, axios
 
 ## License
