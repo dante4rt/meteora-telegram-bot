@@ -21,6 +21,7 @@ export const config = {
     rateLimit: 5, // requests per minute
   },
   wallet: required("WALLET_ADDRESS"),
+  solanaPrivateKey: optional("SOLANA_PRIVATE_KEY", ""),
   alerts: {
     pnlUpper: Number(optional("ALERT_PNL_UPPER", "20")),
     pnlLower: Number(optional("ALERT_PNL_LOWER", "-10")),

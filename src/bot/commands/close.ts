@@ -2,6 +2,7 @@ import { Context } from "grammy";
 import { InlineKeyboard } from "grammy";
 import { lpAgentClient } from "../../api/client";
 import { config } from "../../config";
+import { signTransactions } from "../../api/signer";
 import { escapeMarkdown, formatUsd, formatPercent, formatNumber } from "../formatters";
 import { Position } from "../../api/types";
 
@@ -13,6 +14,11 @@ const pendingCloses = new Map<string, {
 
 export async function handleClose(ctx: Context): Promise<void> {
   try {
+    if (!config.solanaPrivateKey) {
+      await ctx.reply("SOLANA_PRIVATE_KEY not set in .env. Required for closing positions.");
+      return;
+    }
+
     console.info("[CMD] /close requested");
     const positions = await lpAgentClient.getOpenPositions(config.wallet);
 
@@ -160,7 +166,7 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
           bps: 10000,
           owner: config.wallet,
           slippage_bps: 500,
-          output: "allToken1", // swap everything to SOL (token1)
+          output: "allBaseToken", // swap everything to SOL
           provider: "JUPITER_ULTRA",
         });
         console.info("[CMD] Zap-out TX generated:", {
@@ -175,12 +181,30 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
         return;
       }
 
-      // Step 2: Submit and land
+      // Step 2: Sign transactions
+      let signedCloseTxs: string[];
+      let signedSwapTxs: string[] | undefined;
       try {
+        await ctx.editMessageText(`Closing ${pair}... signing transactions.`);
+        signedCloseTxs = signTransactions(txData.closeTxsWithJito ?? []);
+        if (txData.swapTxsWithJito?.length) {
+          signedSwapTxs = signTransactions(txData.swapTxsWithJito);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        console.error("[CMD] Signing failed:", msg);
+        await ctx.editMessageText(`Failed to sign transactions: ${msg}`);
+        pendingCloses.delete(positionId);
+        return;
+      }
+
+      // Step 3: Submit and land
+      try {
+        await ctx.editMessageText(`Closing ${pair}... submitting transaction.`);
         const result = await lpAgentClient.submitZapOut({
-          lastValidBlockHeight: txData.lastValidBlock,
-          closeTxsWithJito: txData.closeTxsWithJito ?? [],
-          swapTxsWithJito: txData.swapTxsWithJito,
+          lastValidBlockHeight: txData.lastValidBlockHeight,
+          closeTxsWithJito: signedCloseTxs,
+          swapTxsWithJito: signedSwapTxs,
         });
 
         console.info(`[CMD] Position closed. Signature: ${result.signature}`);

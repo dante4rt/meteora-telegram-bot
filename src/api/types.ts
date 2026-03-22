@@ -237,7 +237,7 @@ export interface ZapOutTxRequest {
 }
 
 export interface ZapOutTxResponse {
-  lastValidBlock: number;
+  lastValidBlockHeight: number;
   closeTxs: string[];
   swapTxs: string[];
   closeTxsWithJito: string[];

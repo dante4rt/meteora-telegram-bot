@@ -63,7 +63,7 @@ class LPAgentClient {
         const body = err.response?.data;
         log("error", `<< ${status} ${err.config?.url}`, {
           message: err.message,
-          body: typeof body === "string" ? body.slice(0, 200) : body,
+          body: JSON.stringify(body, null, 2)?.slice(0, 500),
         });
         throw err;
       },
@@ -252,11 +252,20 @@ class LPAgentClient {
       "/position/decrease-tx",
       params,
     );
+    log("info", "decrease-tx raw response keys:", {
+      dataKeys: data.data ? Object.keys(data.data) : "null",
+    });
     return data.data;
   }
 
   async submitZapOut(params: ZapOutLandRequest): Promise<ZapOutLandResponse> {
     await this.waitForSlot();
+    log("info", "landing-decrease-tx request body:", {
+      keys: Object.keys(params),
+      closeTxsCount: params.closeTxsWithJito?.length ?? 0,
+      swapTxsCount: params.swapTxsWithJito?.length ?? 0,
+      lastValidBlockHeight: params.lastValidBlockHeight,
+    });
     const { data } = await this.http.post<ApiResponse<ZapOutLandResponse>>(
       "/position/landing-decrease-tx",
       params,
