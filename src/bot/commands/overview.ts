@@ -6,7 +6,7 @@ import { formatOverview, formatRevenue, formatBalance } from "../formatters";
 export async function handleOverview(ctx: Context): Promise<void> {
   try {
     console.info("[CMD] /overview requested");
-    const overview = await lpAgentClient.getOverview(config.wallet);
+    const overview = await lpAgentClient.getOverview(config.wallet, "meteora");
     const message = formatOverview(overview);
     await ctx.reply(message, { parse_mode: "MarkdownV2" });
   } catch (error) {

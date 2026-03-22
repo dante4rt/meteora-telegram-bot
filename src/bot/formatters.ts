@@ -34,8 +34,10 @@ export function formatPercent(n: number): string {
 function formatAge(ageHour: number, ageStr?: string): string {
   // If API gives us a readable string like "3 hours", use it
   if (ageStr && ageStr.length > 1 && isNaN(Number(ageStr))) return ageStr;
-  // Otherwise format from hours
-  if (ageHour < 1) return `${Math.round(ageHour * 60)}m`;
+  if (!ageHour || ageHour <= 0) return "just now";
+  const mins = Math.round(ageHour * 60);
+  if (mins < 1) return "just now";
+  if (ageHour < 1) return `${mins}m`;
   if (ageHour < 24) return `${formatNumber(ageHour, 1)}h`;
   const days = Math.floor(ageHour / 24);
   const hours = Math.round(ageHour % 24);
@@ -63,8 +65,14 @@ function safe(val: unknown, fallback = "N/A"): string {
 // -- Position formatting --
 
 export function formatPosition(p: Position): string {
-  const pair = escapeMarkdown(p.pairName || `${p.tokenName0 || "?"}/${p.tokenName1 || "?"}`);
-  const strategy = escapeMarkdown(p.strategyType || "N/A");
+  // Build pair name: prefer "Token0/Token1", fallback to pairName
+  const rawPair = p.pairName?.includes("/")
+    ? p.pairName
+    : (p.tokenName0 && p.tokenName1)
+      ? `${p.tokenName0}/${p.tokenName1}`
+      : p.pairName || "Unknown";
+
+  const pair = escapeMarkdown(rawPair);
   const age = escapeMarkdown(formatAge(p.ageHour, p.age));
   const value = escapeMarkdown(formatUsd(p.currentValue ?? p.value ?? 0));
   const pnlPct = escapeMarkdown(formatPercent(p.pnl?.percent ?? 0));
@@ -74,17 +82,16 @@ export function formatPosition(p: Position): string {
   const range = escapeMarkdown(rangeIndicator(p.inRange));
   const pool = escapeMarkdown(p.pool ? p.pool.slice(0, 8) + "..." : "N/A");
 
-  const priceLow =
-    p.priceRange?.length >= 1
-      ? escapeMarkdown(formatNumber(p.priceRange[0], 6))
-      : escapeMarkdown("N/A");
-  const priceHigh =
-    p.priceRange?.length >= 2
-      ? escapeMarkdown(formatNumber(p.priceRange[1], 6))
-      : escapeMarkdown("N/A");
+  const lines: string[] = [];
 
-  const lines = [
-    `*${pair}* \\| ${strategy}`,
+  // Header: pair name + strategy (skip strategy if empty)
+  if (p.strategyType) {
+    lines.push(`*${pair}* \\| ${escapeMarkdown(p.strategyType)}`);
+  } else {
+    lines.push(`*${pair}*`);
+  }
+
+  lines.push(
     `Pool: \`${pool}\``,
     `Age: ${age}`,
     `Value: ${value}`,
@@ -92,8 +99,14 @@ export function formatPosition(p: Position): string {
     `Unclaimed Fees: ${unclaimed}`,
     `DPR: ${dpr}`,
     `Status: ${range}`,
-    `Price Range: ${priceLow} \\- ${priceHigh}`,
-  ];
+  );
+
+  // Only show price range if data exists
+  if (p.priceRange?.length >= 2 && p.priceRange[0] !== 0 && p.priceRange[1] !== 0) {
+    const priceLow = escapeMarkdown(formatNumber(p.priceRange[0], 6));
+    const priceHigh = escapeMarkdown(formatNumber(p.priceRange[1], 6));
+    lines.push(`Price Range: ${priceLow} \\- ${priceHigh}`);
+  }
 
   return lines.join("\n");
 }

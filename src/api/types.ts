@@ -212,3 +212,10 @@ export interface PaginatedResponse<T> {
     pagination: Pagination;
   };
 }
+
+// Discover endpoint returns flat { status, data[], pagination } instead of nested
+export interface FlatPaginatedResponse<T> {
+  status: string;
+  data: T[];
+  pagination: Pagination;
+}

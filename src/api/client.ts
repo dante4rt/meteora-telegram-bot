@@ -3,6 +3,7 @@ import { config } from "../config";
 import type {
   ApiResponse,
   PaginatedResponse,
+  FlatPaginatedResponse,
   Position,
   Overview,
   RevenueEntry,
@@ -210,14 +211,13 @@ class LPAgentClient {
     min_24h_vol?: number;
   }): Promise<{ data: DiscoverPool[]; pagination: Pagination }> {
     await this.waitForSlot();
-    const { data } = await this.http.get<PaginatedResponse<DiscoverPool>>(
+    const { data } = await this.http.get<FlatPaginatedResponse<DiscoverPool>>(
       "/pools/discover",
       { params },
     );
-    const inner = data.data;
     return {
-      data: inner?.data ?? [],
-      pagination: inner?.pagination ?? {
+      data: data.data ?? [],
+      pagination: data.pagination ?? {
         currentPage: 1,
         totalPages: 0,
         totalCount: 0,
