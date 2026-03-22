@@ -138,6 +138,9 @@ export function formatOverview(overview: Overview | null): string {
   const totalPnl = overview.total_pnl;
   const winRate = overview.win_rate;
 
+  // win_rate from API is a decimal (0.5454 = 54.55%), convert to percentage
+  const winRatePct = typeof winRate?.ALL === "number" ? winRate.ALL * 100 : 0;
+
   const lines = [
     `*Portfolio Overview*`,
     ``,
@@ -150,11 +153,12 @@ export function formatOverview(overview: Overview | null): string {
     ``,
     `APR: ${safePct(overview.apr)}`,
     `ROI: ${safePct(overview.roi)}`,
-    `Win Rate: ${safePct(winRate?.ALL ?? winRate)}`,
+    `Win Rate: ${esc(formatPercent(winRatePct))}`,
     ``,
+    `Total Closed: ${esc(safe(overview.total_lp, "0"))}`,
     `Opening LPs: ${esc(safe(overview.opening_lp, "0"))}`,
     `Total Pools: ${esc(safe(overview.total_pool, "0"))}`,
-    `Avg Age: ${esc(formatNumber(overview.avg_age_hour ?? 0, 1))}h`,
+    `Avg Age: ${esc(formatAge(overview.avg_age_hour ?? 0))}`,
   ];
 
   return lines.join("\n");

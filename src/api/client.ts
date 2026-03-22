@@ -158,11 +158,14 @@ class LPAgentClient {
 
   async getOverview(owner: string, protocol?: string): Promise<Overview | null> {
     await this.waitForSlot();
-    const { data } = await this.http.get<ApiResponse<Overview>>(
+    const { data } = await this.http.get<ApiResponse<Overview[]>>(
       "/lp-positions/overview",
       { params: { owner, protocol } },
     );
-    return data.data ?? null;
+    // API returns an array, take the first element
+    const arr = data.data;
+    if (Array.isArray(arr)) return arr[0] ?? null;
+    return (arr as unknown as Overview) ?? null;
   }
 
   async getRevenue(
