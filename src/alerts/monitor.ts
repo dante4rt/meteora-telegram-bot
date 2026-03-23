@@ -1,6 +1,7 @@
 import cron from "node-cron";
 import { Bot } from "grammy";
 import { lpAgentClient } from "../api/client";
+import { signTransactions } from "../api/signer";
 import { config } from "../config";
 import { Position } from "../api/types";
 import { escapeMarkdown, formatUsd, formatPercent } from "../bot/formatters";
@@ -15,7 +16,9 @@ interface PositionState {
 export class PositionMonitor {
   private bot: Bot;
   private previousState: Map<string, PositionState> = new Map();
+  private tpSlTriggered: Set<string> = new Set();
   private task: cron.ScheduledTask | null = null;
+  private updateTask: cron.ScheduledTask | null = null;
   private isFirstCheck = true;
 
   constructor(bot: Bot) {
@@ -27,17 +30,31 @@ export class PositionMonitor {
       return;
     }
 
-    const interval = config.alerts.checkInterval;
-    const schedule = `*/${interval} * * * *`;
+    const alertInterval = config.alerts.checkInterval;
+    const alertSchedule = `*/${alertInterval} * * * *`;
 
-    this.task = cron.schedule(schedule, () => {
+    this.task = cron.schedule(alertSchedule, () => {
       this.check().catch((err) => {
         console.error("[PositionMonitor] check failed:", err);
       });
     });
 
     console.info(
-      `[PositionMonitor] started, checking every ${interval} minute(s)`,
+      `[PositionMonitor] alerts started, checking every ${alertInterval} minute(s)`,
+    );
+
+    // Position update cron (separate interval)
+    const updateInterval = config.alerts.positionUpdateInterval;
+    const updateSchedule = `*/${updateInterval} * * * *`;
+
+    this.updateTask = cron.schedule(updateSchedule, () => {
+      this.sendPositionUpdate().catch((err) => {
+        console.error("[PositionMonitor] position update failed:", err);
+      });
+    });
+
+    console.info(
+      `[PositionMonitor] auto-updates started, every ${updateInterval} minute(s)`,
     );
   }
 
@@ -45,8 +62,12 @@ export class PositionMonitor {
     if (this.task) {
       this.task.stop();
       this.task = null;
-      console.info("[PositionMonitor] stopped");
     }
+    if (this.updateTask) {
+      this.updateTask.stop();
+      this.updateTask = null;
+    }
+    console.info("[PositionMonitor] stopped");
   }
 
   private async check(): Promise<void> {
@@ -61,6 +82,7 @@ export class PositionMonitor {
     // No positions = idle, skip everything
     if (positions.length === 0) {
       this.previousState.clear();
+      this.tpSlTriggered.clear();
       return;
     }
 
@@ -78,6 +100,9 @@ export class PositionMonitor {
         const previous = this.previousState.get(position.id);
         const alerts = this.detectAlerts(position, current, previous);
         allAlerts.push(...alerts);
+
+        // Auto TP/SL check (only after baseline and only once per position)
+        await this.checkAutoTpSl(position, current);
       }
 
       this.previousState.set(position.id, current);
@@ -88,6 +113,7 @@ export class PositionMonitor {
     for (const id of this.previousState.keys()) {
       if (!activeIds.has(id)) {
         this.previousState.delete(id);
+        this.tpSlTriggered.delete(id);
       }
     }
 
@@ -103,6 +129,159 @@ export class PositionMonitor {
       const header = escapeMarkdown("--- Position Alerts ---");
       const message = `*${header}*\n\n${allAlerts.join("\n\n")}`;
       await this.sendAlert(message);
+    }
+  }
+
+  private async sendPositionUpdate(): Promise<void> {
+    let positions: Position[];
+    try {
+      positions = await lpAgentClient.getOpenPositions(config.wallet);
+    } catch (err) {
+      console.error("[PositionMonitor] failed to fetch positions for update:", err);
+      return;
+    }
+
+    if (positions.length === 0) return;
+
+    const lines: string[] = [
+      `*${escapeMarkdown("[Auto Update]")}*`,
+      ``,
+    ];
+
+    for (const p of positions) {
+      const pair = p.pairName?.includes("/")
+        ? p.pairName
+        : (p.tokenName0 && p.tokenName1)
+          ? `${p.tokenName0}/${p.tokenName1}`
+          : p.pairName || "Unknown";
+
+      const value = formatUsd(p.currentValue ?? p.value ?? 0);
+      const pnlPct = formatPercent(p.pnl?.percent ?? 0);
+      const rangeStatus = p.inRange ? "[IN RANGE]" : "[OUT OF RANGE]";
+      const fees = formatUsd(p.uncollectedFee ?? 0);
+      const dpr = formatPercent(p.dpr ?? 0);
+
+      lines.push(
+        `${escapeMarkdown(pair)} \\| ${escapeMarkdown(value)} \\| ${escapeMarkdown(pnlPct)} \\| ${escapeMarkdown(rangeStatus)}`,
+        `Fees: ${escapeMarkdown(fees)} \\| DPR: ${escapeMarkdown(dpr)}`,
+        ``,
+      );
+    }
+
+    try {
+      await this.bot.api.sendMessage(config.telegram.chatId, lines.join("\n"), {
+        parse_mode: "MarkdownV2",
+      });
+    } catch (err) {
+      console.error("[PositionMonitor] failed to send position update:", err);
+    }
+  }
+
+  private async checkAutoTpSl(position: Position, current: PositionState): Promise<void> {
+    // Skip if already triggered for this position
+    if (this.tpSlTriggered.has(position.id)) return;
+
+    const { autoTpPercent, autoSlPercent } = config.alerts;
+    const pnl = current.pnlPercent;
+
+    const isTp = pnl >= autoTpPercent;
+    const isSl = pnl <= autoSlPercent;
+
+    if (!isTp && !isSl) return;
+
+    // Mark as triggered immediately to prevent duplicate triggers
+    this.tpSlTriggered.add(position.id);
+
+    const pair = position.pairName?.includes("/")
+      ? position.pairName
+      : (position.tokenName0 && position.tokenName1)
+        ? `${position.tokenName0}/${position.tokenName1}`
+        : position.pairName || "Unknown";
+
+    const triggerType = isTp ? "TP" : "SL";
+    const pnlStr = formatPercent(pnl);
+
+    if (!config.solanaPrivateKey) {
+      const esc = escapeMarkdown;
+      const msg = [
+        `*${esc(`Auto ${triggerType} Triggered`)}*`,
+        ``,
+        `${esc(pair)} at ${esc(pnlStr)}`,
+        ``,
+        `${esc("SOLANA_PRIVATE_KEY not set. Close manually.")}`,
+      ].join("\n");
+
+      await this.sendAlert(msg);
+      return;
+    }
+
+    // Notify before closing
+    const esc = escapeMarkdown;
+    const preMsg = [
+      `*${esc(`Auto ${triggerType} Triggered`)}*`,
+      ``,
+      `${esc(pair)} at ${esc(pnlStr)}`,
+      `${esc("Closing position...")}`,
+    ].join("\n");
+
+    await this.sendAlert(preMsg);
+
+    try {
+      // Step 1: Generate close TX
+      const txData = await lpAgentClient.generateZapOutTx({
+        position_id: position.id,
+        bps: 10000,
+        owner: config.wallet,
+        slippage_bps: 500,
+        output: "allBaseToken",
+        provider: "JUPITER_ULTRA",
+      });
+
+      // Step 2: Sign transactions
+      const signedCloseTxs = signTransactions(txData.closeTxsWithJito ?? []);
+      let signedSwapTxs: string[] | undefined;
+      if (txData.swapTxsWithJito?.length) {
+        signedSwapTxs = signTransactions(txData.swapTxsWithJito);
+      }
+
+      // Step 3: Submit
+      const result = await lpAgentClient.submitZapOut({
+        lastValidBlockHeight: txData.lastValidBlockHeight,
+        closeTxsWithJito: signedCloseTxs,
+        swapTxsWithJito: signedSwapTxs,
+      });
+
+      const sig = result.signature;
+      const solscanUrl = `https://solscan.io/tx/${sig}`;
+
+      const successMsg = [
+        `*${esc(`Auto ${triggerType} Complete`)}*`,
+        ``,
+        `${esc(pair)} closed at ${esc(pnlStr)}`,
+        `Method: ${esc(result.method || "JITO")}`,
+        ``,
+        `[View on Solscan](${esc(solscanUrl)})`,
+      ].join("\n");
+
+      await this.sendAlert(successMsg);
+      console.info(`[PositionMonitor] Auto ${triggerType} closed ${pair} (${position.id}). Sig: ${sig}`);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "Unknown error";
+      console.error(`[PositionMonitor] Auto ${triggerType} failed for ${pair}:`, errMsg);
+
+      const failMsg = [
+        `*${esc(`Auto ${triggerType} Failed`)}*`,
+        ``,
+        `${esc(pair)} at ${esc(pnlStr)}`,
+        `Error: ${esc(errMsg)}`,
+        ``,
+        `${esc("Close manually with /close")}`,
+      ].join("\n");
+
+      await this.sendAlert(failMsg);
+
+      // Allow retry on next check cycle since the position is still open
+      this.tpSlTriggered.delete(position.id);
     }
   }
 

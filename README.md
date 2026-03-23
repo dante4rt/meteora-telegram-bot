@@ -39,6 +39,29 @@ The bot checks positions on a cron interval and notifies when:
 
 No open positions = no alerts, the monitor idles.
 
+## Auto position updates
+
+The bot sends a compact summary of all open positions at a configurable interval (default: every 1 minute). Each update shows pair, value, PnL%, range status, fees, and DPR. Only sends when there are open positions.
+
+Set `POSITION_UPDATE_INTERVAL` in your `.env` to control the frequency (in minutes).
+
+## Auto TP/SL
+
+Automatically closes positions when PnL crosses take-profit or stop-loss thresholds.
+
+- `AUTO_TP_PERCENT=10` -- close when PnL >= +10%
+- `AUTO_SL_PERCENT=-15` -- close when PnL <= -15%
+
+> [!NOTE]
+> Requires `SOLANA_PRIVATE_KEY` to execute on-chain closes. Without it, the bot sends an alert but does not close the position.
+
+> [!CAUTION]
+> Auto TP/SL executes real on-chain transactions. Set thresholds carefully. Each position is only auto-closed once -- if the close fails, it retries on the next check cycle.
+
+## Retry mechanism
+
+All API calls retry up to 3 times on 429 (rate limit) and 5xx (server error) responses. Backoff is exponential: 2s, 4s, 8s. Non-retryable errors (4xx, network) fail immediately.
+
 ## Setup
 
 ### 1. Get your keys
@@ -68,6 +91,11 @@ ALERT_PNL_LOWER=-10       # notify when PnL <= -10%
 ALERT_FEE_MILESTONE=5     # notify every $5 in unclaimed fees
 ALERT_DPR_MIN=1            # notify when DPR < 1%
 ALERT_CHECK_INTERVAL=2    # check every 2 minutes
+
+# Auto updates and TP/SL
+POSITION_UPDATE_INTERVAL=1  # send position summary every N minutes
+AUTO_TP_PERCENT=10          # auto close when PnL >= 10%
+AUTO_SL_PERCENT=-15         # auto close when PnL <= -15%
 ```
 
 ### 3. Run

@@ -28,5 +28,8 @@ export const config = {
     feeMilestone: Number(optional("ALERT_FEE_MILESTONE", "5")),
     dprMin: Number(optional("ALERT_DPR_MIN", "1")),
     checkInterval: Number(optional("ALERT_CHECK_INTERVAL", "2")), // minutes
+    positionUpdateInterval: Number(optional("POSITION_UPDATE_INTERVAL", "1")), // minutes
+    autoTpPercent: Number(optional("AUTO_TP_PERCENT", "10")),
+    autoSlPercent: Number(optional("AUTO_SL_PERCENT", "-15")),
   },
 } as const;

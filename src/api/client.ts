@@ -29,6 +29,25 @@ function log(level: "info" | "warn" | "error", msg: string, meta?: Record<string
   }
 }
 
+// API returns many numeric fields as strings. This normalizes them to actual numbers.
+function normalizePosition(raw: Position): Position {
+  const r = raw as unknown as Record<string, unknown>;
+  return {
+    ...raw,
+    currentValue: Number(r.currentValue) || 0,
+    value: Number(r.value) || 0,
+    valueNative: Number(r.valueNative) || 0,
+    ageHour: Number(r.ageHour) || 0,
+    uncollectedFee: Number(r.uncollectedFee ?? r.unCollectedFee) || 0,
+    unCollectedFee: Number(r.uncollectedFee ?? r.unCollectedFee) || 0,
+    dpr: Number(r.dpr) || 0,
+    dprNative: Number(r.dprNative) || 0,
+    apr: Number(r.apr) || 0,
+    inputValue: Number(r.inputValue) || 0,
+    age: r.age ? String(r.age) : "",
+  };
+}
+
 class LPAgentClient {
   private http: AxiosInstance;
   private requestTimestamps: number[] = [];
@@ -126,15 +145,35 @@ class LPAgentClient {
     }, initialWaitMs);
   }
 
+  // --- Retry with exponential backoff ---
+
+  private async withRetry<T>(fn: () => Promise<T>, label: string): Promise<T> {
+    const maxRetries = 3;
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        return await fn();
+      } catch (err: unknown) {
+        const axiosErr = err as AxiosError;
+        const status = axiosErr?.response?.status;
+        const isRetryable = status === 429 || (status !== undefined && status >= 500 && status < 600);
+        if (!isRetryable || attempt === maxRetries) throw err;
+        const delay = Math.pow(2, attempt) * 1000;
+        log("warn", `${label} failed (${status}), retry ${attempt}/${maxRetries} in ${delay}ms`);
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
+    throw new Error("Unreachable");
+  }
+
   // --- API methods ---
 
   async getOpenPositions(owner: string): Promise<Position[]> {
     await this.waitForSlot();
-    const { data } = await this.http.get<ApiResponse<Position[]>>(
-      "/lp-positions/opening",
-      { params: { owner } },
+    const { data } = await this.withRetry(
+      () => this.http.get<ApiResponse<Position[]>>("/lp-positions/opening", { params: { owner } }),
+      "getOpenPositions",
     );
-    return data.data ?? [];
+    return (data.data ?? []).map(normalizePosition);
   }
 
   async getHistoricalPositions(
@@ -143,13 +182,13 @@ class LPAgentClient {
     limit = 10,
   ): Promise<{ data: Position[]; pagination: Pagination }> {
     await this.waitForSlot();
-    const { data } = await this.http.get<PaginatedResponse<Position>>(
-      "/lp-positions/historical",
-      { params: { owner, page, limit } },
+    const { data } = await this.withRetry(
+      () => this.http.get<PaginatedResponse<Position>>("/lp-positions/historical", { params: { owner, page, limit } }),
+      "getHistoricalPositions",
     );
     const inner = data.data;
     return {
-      data: inner?.data ?? [],
+      data: (inner?.data ?? []).map(normalizePosition),
       pagination: inner?.pagination ?? {
         currentPage: 1,
         totalPages: 0,
@@ -163,9 +202,9 @@ class LPAgentClient {
 
   async getOverview(owner: string, protocol?: string): Promise<Overview | null> {
     await this.waitForSlot();
-    const { data } = await this.http.get<ApiResponse<Overview[]>>(
-      "/lp-positions/overview",
-      { params: { owner, protocol } },
+    const { data } = await this.withRetry(
+      () => this.http.get<ApiResponse<Overview[]>>("/lp-positions/overview", { params: { owner, protocol } }),
+      "getOverview",
     );
     // API returns an array, take the first element
     const arr = data.data;
@@ -179,35 +218,36 @@ class LPAgentClient {
     range?: "7D" | "1M",
   ): Promise<RevenueEntry[]> {
     await this.waitForSlot();
-    const { data } = await this.http.get<ApiResponse<RevenueEntry[]>>(
-      `/lp-positions/revenue/${owner}`,
-      { params: { period, range } },
+    const { data } = await this.withRetry(
+      () => this.http.get<ApiResponse<RevenueEntry[]>>(`/lp-positions/revenue/${owner}`, { params: { period, range } }),
+      "getRevenue",
     );
     return data.data ?? [];
   }
 
   async getLogs(position?: string, owner?: string): Promise<PositionLog[]> {
     await this.waitForSlot();
-    const { data } = await this.http.get<ApiResponse<PositionLog[]>>(
-      "/lp-positions/logs",
-      { params: { position, owner } },
+    const { data } = await this.withRetry(
+      () => this.http.get<ApiResponse<PositionLog[]>>("/lp-positions/logs", { params: { position, owner } }),
+      "getLogs",
     );
     return data.data ?? [];
   }
 
   async getTokenBalances(owner: string): Promise<TokenBalance[]> {
     await this.waitForSlot();
-    const { data } = await this.http.get<ApiResponse<TokenBalance[]>>(
-      "/token/balance",
-      { params: { owner } },
+    const { data } = await this.withRetry(
+      () => this.http.get<ApiResponse<TokenBalance[]>>("/token/balance", { params: { owner } }),
+      "getTokenBalances",
     );
     return data.data ?? [];
   }
 
   async getPoolInfo(poolId: string): Promise<PoolInfo | null> {
     await this.waitForSlot();
-    const { data } = await this.http.get<ApiResponse<PoolInfo>>(
-      `/pools/${poolId}/info`,
+    const { data } = await this.withRetry(
+      () => this.http.get<ApiResponse<PoolInfo>>(`/pools/${poolId}/info`),
+      "getPoolInfo",
     );
     return data.data ?? null;
   }
@@ -219,9 +259,9 @@ class LPAgentClient {
     min_24h_vol?: number;
   }): Promise<{ data: DiscoverPool[]; pagination: Pagination }> {
     await this.waitForSlot();
-    const { data } = await this.http.get<FlatPaginatedResponse<DiscoverPool>>(
-      "/pools/discover",
-      { params },
+    const { data } = await this.withRetry(
+      () => this.http.get<FlatPaginatedResponse<DiscoverPool>>("/pools/discover", { params }),
+      "discoverPools",
     );
     return {
       data: data.data ?? [],
@@ -235,40 +275,32 @@ class LPAgentClient {
       },
     };
   }
+
   // --- Zap-Out methods ---
 
   async getZapOutQuote(positionId: string, bps: number): Promise<ZapOutQuote> {
     await this.waitForSlot();
-    const { data } = await this.http.post<ApiResponse<ZapOutQuote>>(
-      "/position/decrease-quotes",
-      { id: positionId, bps },
+    const { data } = await this.withRetry(
+      () => this.http.post<ApiResponse<ZapOutQuote>>("/position/decrease-quotes", { id: positionId, bps }),
+      "getZapOutQuote",
     );
     return data.data ?? {};
   }
 
   async generateZapOutTx(params: ZapOutTxRequest): Promise<ZapOutTxResponse> {
     await this.waitForSlot();
-    const { data } = await this.http.post<ApiResponse<ZapOutTxResponse>>(
-      "/position/decrease-tx",
-      params,
+    const { data } = await this.withRetry(
+      () => this.http.post<ApiResponse<ZapOutTxResponse>>("/position/decrease-tx", params),
+      "generateZapOutTx",
     );
-    log("info", "decrease-tx raw response keys:", {
-      dataKeys: data.data ? Object.keys(data.data) : "null",
-    });
     return data.data;
   }
 
   async submitZapOut(params: ZapOutLandRequest): Promise<ZapOutLandResponse> {
     await this.waitForSlot();
-    log("info", "landing-decrease-tx request body:", {
-      keys: Object.keys(params),
-      closeTxsCount: params.closeTxsWithJito?.length ?? 0,
-      swapTxsCount: params.swapTxsWithJito?.length ?? 0,
-      lastValidBlockHeight: params.lastValidBlockHeight,
-    });
-    const { data } = await this.http.post<ApiResponse<ZapOutLandResponse>>(
-      "/position/landing-decrease-tx",
-      params,
+    const { data } = await this.withRetry(
+      () => this.http.post<ApiResponse<ZapOutLandResponse>>("/position/landing-decrease-tx", params),
+      "submitZapOut",
     );
     return data.data;
   }
