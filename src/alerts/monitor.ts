@@ -233,9 +233,11 @@ export class PositionMonitor {
         bps: 10000,
         owner: config.wallet,
         slippage_bps: 500,
-        output: "allBaseToken",
+        output: "allToken1",
         provider: "JUPITER_ULTRA",
       });
+
+      console.info(`[PositionMonitor] TX generated: closeTxs=${txData.closeTxsWithJito?.length ?? 0}, swapTxs=${txData.swapTxsWithJito?.length ?? 0}`);
 
       // Step 2: Sign transactions
       const signedCloseTxs = signTransactions(txData.closeTxsWithJito ?? []);

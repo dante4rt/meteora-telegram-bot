@@ -166,7 +166,7 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
           bps: 10000,
           owner: config.wallet,
           slippage_bps: 500,
-          output: "allBaseToken", // swap everything to SOL
+          output: "allToken1", // swap everything to SOL (token1 = SOL in Meteora)
           provider: "JUPITER_ULTRA",
         });
         console.info("[CMD] Zap-out TX generated:", {
