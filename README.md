@@ -2,6 +2,10 @@
 
 Telegram bot for monitoring and managing Meteora DLMM LP positions. View positions, track PnL, get alerts, and close positions -- all from Telegram. Powered by [LP Agent API](https://docs.lpagent.io).
 
+<p align="center">
+  <img src="demo.gif" alt="Meteora Bot Demo" width="960" />
+</p>
+
 ## Commands
 
 | Command | Description |
