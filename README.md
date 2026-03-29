@@ -89,6 +89,9 @@ TELEGRAM_CHAT_ID=your_chat_id
 LPAGENT_API_KEY=your_api_key
 WALLET_ADDRESS=your_solana_wallet
 
+# Required for /close and auto TP/SL (base58 private key)
+# SOLANA_PRIVATE_KEY=
+
 # Optional alert thresholds
 ALERT_PNL_UPPER=20        # notify when PnL >= 20%
 ALERT_PNL_LOWER=-10       # notify when PnL <= -10%
