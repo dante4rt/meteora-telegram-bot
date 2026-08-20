@@ -4,7 +4,7 @@ import { handlePositions, handleHistory } from "./commands/positions";
 import { handleOverview, handleRevenue, handleBalance } from "./commands/overview";
 import { handleDiscover, handlePool } from "./commands/discover";
 import { handleClose, handleCloseCallback } from "./commands/close";
-import { escapeMarkdown } from "./formatters";
+import { escapeMarkdown, formatTree } from "./formatters";
 
 export function createBot(): Bot {
   const bot = new Bot(config.telegram.botToken);
@@ -18,19 +18,19 @@ export function createBot(): Bot {
 
   bot.command("start", async (ctx) => {
     const welcome = [
-      `*Meteora LP Monitor*`,
+      `🤖 *Meteora LP Monitor*`,
       ``,
       `Available commands:`,
       ``,
-      `/positions \\- Open LP positions`,
-      `/history \\- Recent closed positions`,
-      `/overview \\- Portfolio metrics`,
-      `/revenue \\- Revenue summary`,
-      `/balance \\- Wallet token balances`,
-      `/discover \\- Top pools by volume`,
-      `/pool \\<address\\> \\- Pool details`,
-      `/close \\- Close a position \\(swap to SOL\\)`,
-      `/alerts \\- Current alert thresholds`,
+      `📊 /positions \\- Open LP positions`,
+      `📜 /history \\- Recent closed positions`,
+      `📈 /overview \\- Portfolio metrics`,
+      `💵 /revenue \\- Revenue summary`,
+      `👛 /balance \\- Wallet token balances`,
+      `🔍 /discover \\- Top pools by volume`,
+      `🏊 /pool \\<address\\> \\- Pool details`,
+      `✅ /close \\- Close a position \\(swap to SOL\\)`,
+      `⚠️ /alerts \\- Current alert thresholds`,
     ];
 
     await ctx.reply(welcome.join("\n"), { parse_mode: "MarkdownV2" });
@@ -57,13 +57,15 @@ export function createBot(): Bot {
   bot.command("alerts", async (ctx) => {
     const a = config.alerts;
     const lines = [
-      `*Alert Thresholds*`,
+      `⚠️ *Alert Thresholds*`,
       ``,
-      `PnL Upper: ${escapeMarkdown(String(a.pnlUpper))}%`,
-      `PnL Lower: ${escapeMarkdown(String(a.pnlLower))}%`,
-      `Fee Milestone: ${escapeMarkdown("$" + String(a.feeMilestone))}`,
-      `Min DPR: ${escapeMarkdown(String(a.dprMin))}%`,
-      `Check Interval: ${escapeMarkdown(String(a.checkInterval))} min`,
+      formatTree([
+        `📈 PnL Upper: ${escapeMarkdown(String(a.pnlUpper))}%`,
+        `📉 PnL Lower: ${escapeMarkdown(String(a.pnlLower))}%`,
+        `💰 Fee Milestone: ${escapeMarkdown("$" + String(a.feeMilestone))}`,
+        `📊 Min DPR: ${escapeMarkdown(String(a.dprMin))}%`,
+        `⏱ Check Interval: ${escapeMarkdown(String(a.checkInterval))} min`,
+      ]),
     ];
 
     await ctx.reply(lines.join("\n"), { parse_mode: "MarkdownV2" });

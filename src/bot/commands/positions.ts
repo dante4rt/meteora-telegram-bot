@@ -13,7 +13,7 @@ export async function handlePositions(ctx: Context): Promise<void> {
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "Unknown error";
     console.error("[CMD] /positions failed:", errMsg);
-    await ctx.reply(`Failed to fetch positions: ${errMsg}`);
+    await ctx.reply(`⚠️ Failed to fetch positions: ${errMsg}`);
   }
 }
 
@@ -24,13 +24,13 @@ export async function handleHistory(ctx: Context): Promise<void> {
     const positions = result.data;
 
     if (positions.length === 0) {
-      await ctx.reply("No historical positions found\\.", {
+      await ctx.reply("📭 No historical positions found\\.", {
         parse_mode: "MarkdownV2",
       });
       return;
     }
 
-    const header = `*Position History \\(last ${positions.length}\\)*\n\n`;
+    const header = `📜 *Position History \\(last ${positions.length}\\)*\n\n`;
     const body = positions
       .map((p, i) => `${i + 1}\\. ${formatPosition(p)}`)
       .join("\n\n");
@@ -40,6 +40,6 @@ export async function handleHistory(ctx: Context): Promise<void> {
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "Unknown error";
     console.error("[CMD] /history failed:", errMsg);
-    await ctx.reply(`Failed to fetch history: ${errMsg}`);
+    await ctx.reply(`⚠️ Failed to fetch history: ${errMsg}`);
   }
 }

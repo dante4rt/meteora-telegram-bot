@@ -32,10 +32,13 @@ function log(level: "info" | "warn" | "error", msg: string, meta?: Record<string
 // API returns many numeric fields as strings. This normalizes them to actual numbers.
 function normalizePosition(raw: Position): Position {
   const r = raw as unknown as Record<string, unknown>;
+  // Cross-fill before defaulting to 0 -- a zeroed field would defeat the
+  // `?? p.value` display fallback, since `??` doesn't fall through on 0.
+  const resolvedValue = Number(r.currentValue ?? r.value) || 0;
   return {
     ...raw,
-    currentValue: Number(r.currentValue) || 0,
-    value: Number(r.value) || 0,
+    currentValue: resolvedValue,
+    value: resolvedValue,
     valueNative: Number(r.valueNative) || 0,
     ageHour: Number(r.ageHour) || 0,
     uncollectedFee: Number(r.uncollectedFee ?? r.unCollectedFee) || 0,
@@ -56,6 +59,11 @@ class LPAgentClient {
     reject: (reason: unknown) => void;
   }> = [];
   private draining = false;
+  // Single-owner bot -- the alert-check cron and auto-update cron both poll
+  // this on their own schedules and land on the same tick whenever their
+  // intervals share a common multiple, firing two identical requests
+  // milliseconds apart. Coalesce concurrent callers onto one in-flight call.
+  private openPositionsInFlight: Promise<Position[]> | null = null;
 
   constructor() {
     this.http = axios.create({
@@ -168,12 +176,22 @@ class LPAgentClient {
   // --- API methods ---
 
   async getOpenPositions(owner: string): Promise<Position[]> {
-    await this.waitForSlot();
-    const { data } = await this.withRetry(
-      () => this.http.get<ApiResponse<Position[]>>("/lp-positions/opening", { params: { owner } }),
-      "getOpenPositions",
-    );
-    return (data.data ?? []).map(normalizePosition);
+    if (this.openPositionsInFlight) return this.openPositionsInFlight;
+
+    this.openPositionsInFlight = (async () => {
+      await this.waitForSlot();
+      const { data } = await this.withRetry(
+        () => this.http.get<ApiResponse<Position[]>>("/lp-positions/opening", { params: { owner } }),
+        "getOpenPositions",
+      );
+      return (data.data ?? []).map(normalizePosition);
+    })();
+
+    try {
+      return await this.openPositionsInFlight;
+    } finally {
+      this.openPositionsInFlight = null;
+    }
   }
 
   async getHistoricalPositions(

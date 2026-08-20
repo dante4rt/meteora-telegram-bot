@@ -53,13 +53,26 @@ function formatDate(iso: string): string {
   }
 }
 
-function rangeIndicator(inRange: boolean): string {
-  return inRange ? "[IN RANGE]" : "[OUT OF RANGE]";
+export function rangeDot(inRange: boolean): string {
+  return inRange ? "🟢" : "🔴";
+}
+
+export function rangeIndicator(inRange: boolean): string {
+  return inRange ? `${rangeDot(true)} IN RANGE` : `${rangeDot(false)} OUT OF RANGE`;
+}
+
+function trendEmoji(n: number): string {
+  return n >= 0 ? "📈" : "📉";
 }
 
 function safe(val: unknown, fallback = "N/A"): string {
   if (val == null || (typeof val === "number" && isNaN(val))) return fallback;
   return String(val);
+}
+
+// Renders rows as a tree list: all but the last get "├ ", the last gets "└ ".
+export function formatTree(rows: string[]): string {
+  return rows.map((r, i) => (i === rows.length - 1 ? "└ " : "├ ") + r).join("\n");
 }
 
 // -- Position formatting --
@@ -75,48 +88,46 @@ export function formatPosition(p: Position): string {
   const pair = escapeMarkdown(rawPair);
   const age = escapeMarkdown(formatAge(p.ageHour, p.age));
   const value = escapeMarkdown(formatUsd(p.currentValue ?? p.value ?? 0));
-  const pnlPct = escapeMarkdown(formatPercent(p.pnl?.percent ?? 0));
+  const pnlPercent = p.pnl?.percent ?? 0;
+  const pnlPct = escapeMarkdown(formatPercent(pnlPercent));
   const pnlVal = escapeMarkdown(formatUsd(p.pnl?.value ?? 0));
   const unclaimed = escapeMarkdown(formatUsd(p.uncollectedFee ?? p.unCollectedFee ?? 0));
   const dpr = escapeMarkdown(formatPercent(p.dpr ?? 0));
   const range = escapeMarkdown(rangeIndicator(p.inRange));
   const pool = escapeMarkdown(p.pool ? p.pool.slice(0, 8) + "..." : "N/A");
-
-  const lines: string[] = [];
+  const trend = trendEmoji(pnlPercent);
 
   // Header: pair name + strategy (skip strategy if empty)
-  if (p.strategyType) {
-    lines.push(`*${pair}* \\| ${escapeMarkdown(p.strategyType)}`);
-  } else {
-    lines.push(`*${pair}*`);
-  }
+  const header = p.strategyType
+    ? `*${pair}* \\| ${escapeMarkdown(p.strategyType)}`
+    : `*${pair}*`;
 
-  lines.push(
-    `Pool: \`${pool}\``,
-    `Age: ${age}`,
-    `Value: ${value}`,
-    `PnL: ${pnlPct} \\(${pnlVal}\\)`,
-    `Unclaimed Fees: ${unclaimed}`,
-    `DPR: ${dpr}`,
-    `Status: ${range}`,
-  );
+  const rows = [
+    `🏊 Pool: \`${pool}\``,
+    `⏱ Age: ${age}`,
+    `💰 Value: ${value}`,
+    `${trend} PnL: ${pnlPct} \\(${pnlVal}\\)`,
+    `💵 Fees: ${unclaimed}`,
+    `📊 DPR: ${dpr}`,
+    `${range}`,
+  ];
 
   // Only show price range if data exists
   if (p.priceRange?.length >= 2 && p.priceRange[0] !== 0 && p.priceRange[1] !== 0) {
     const priceLow = escapeMarkdown(formatNumber(p.priceRange[0], 6));
     const priceHigh = escapeMarkdown(formatNumber(p.priceRange[1], 6));
-    lines.push(`Price Range: ${priceLow} \\- ${priceHigh}`);
+    rows.push(`📏 Range: ${priceLow} \\- ${priceHigh}`);
   }
 
-  return lines.join("\n");
+  return [header, formatTree(rows)].join("\n");
 }
 
 export function formatPositions(positions: Position[]): string {
   if (!positions || positions.length === 0) {
-    return escapeMarkdown("No open positions.");
+    return escapeMarkdown("📭 No open positions.");
   }
 
-  const header = `*Open Positions \\(${escapeMarkdown(String(positions.length))}\\)*\n`;
+  const header = `📊 *Open Positions \\(${escapeMarkdown(String(positions.length))}\\)*\n`;
   const body = positions.map((p, i) => {
     const idx = escapeMarkdown(String(i + 1));
     return `${idx}\\. ${formatPosition(p)}`;
@@ -128,7 +139,7 @@ export function formatPositions(positions: Position[]): string {
 // -- Overview formatting --
 
 export function formatOverview(overview: Overview | null): string {
-  if (!overview) return escapeMarkdown("No overview data available.");
+  if (!overview) return escapeMarkdown("📭 No overview data available.");
 
   const esc = escapeMarkdown;
   const safeUsd = (v: unknown) => esc(formatUsd(typeof v === "number" ? v : 0));
@@ -142,23 +153,36 @@ export function formatOverview(overview: Overview | null): string {
   const winRatePct = typeof winRate?.ALL === "number" ? winRate.ALL * 100 : 0;
 
   const lines = [
-    `*Portfolio Overview*`,
+    `📊 *Portfolio Overview*`,
     ``,
-    `Total Inflow: ${safeUsd(overview.total_inflow)}`,
-    `Total Outflow: ${safeUsd(overview.total_outflow)}`,
-    `Total Fee: ${safeUsd(totalFee?.ALL ?? totalFee)}`,
-    `Total PnL \\(ALL\\): ${safeUsd(totalPnl?.ALL ?? totalPnl)}`,
-    `Total PnL \\(7D\\): ${safeUsd(totalPnl?.["7D"])}`,
-    `Total PnL \\(1M\\): ${safeUsd(totalPnl?.["1M"])}`,
+    `💰 *Flow*`,
+    formatTree([
+      `Inflow: ${safeUsd(overview.total_inflow)}`,
+      `Outflow: ${safeUsd(overview.total_outflow)}`,
+      `Fee: ${safeUsd(totalFee?.ALL ?? totalFee)}`,
+    ]),
     ``,
-    `APR: ${safePct(overview.apr)}`,
-    `ROI: ${safePct(overview.roi)}`,
-    `Win Rate: ${esc(formatPercent(winRatePct))}`,
+    `📈 *PnL*`,
+    formatTree([
+      `All: ${safeUsd(totalPnl?.ALL ?? totalPnl)}`,
+      `7D: ${safeUsd(totalPnl?.["7D"])}`,
+      `1M: ${safeUsd(totalPnl?.["1M"])}`,
+    ]),
     ``,
-    `Total Closed: ${esc(safe(overview.total_lp, "0"))}`,
-    `Opening LPs: ${esc(safe(overview.opening_lp, "0"))}`,
-    `Total Pools: ${esc(safe(overview.total_pool, "0"))}`,
-    `Avg Age: ${esc(formatAge(overview.avg_age_hour ?? 0))}`,
+    `🎯 *Performance*`,
+    formatTree([
+      `APR: ${safePct(overview.apr)}`,
+      `ROI: ${safePct(overview.roi)}`,
+      `Win Rate: ${esc(formatPercent(winRatePct))}`,
+    ]),
+    ``,
+    `📦 *Stats*`,
+    formatTree([
+      `Closed: ${esc(safe(overview.total_lp, "0"))}`,
+      `Opening: ${esc(safe(overview.opening_lp, "0"))}`,
+      `Pools: ${esc(safe(overview.total_pool, "0"))}`,
+      `Avg Age: ${esc(formatAge(overview.avg_age_hour ?? 0))}`,
+    ]),
   ];
 
   return lines.join("\n");
@@ -168,18 +192,19 @@ export function formatOverview(overview: Overview | null): string {
 
 export function formatRevenue(entries: RevenueEntry[]): string {
   if (!entries || entries.length === 0) {
-    return escapeMarkdown("No revenue data available.");
+    return escapeMarkdown("📭 No revenue data available.");
   }
 
   const esc = escapeMarkdown;
-  const header = `*Revenue Summary*\n`;
+  const header = `💵 *Revenue Summary*\n`;
 
   const rows = entries.map((e) => {
+    const dot = (e.sum ?? 0) >= 0 ? "🟢" : "🔴";
     const date = esc(formatDate(e.close_day));
     const pnl = esc(formatUsd(e.sum ?? 0));
     const cumulative = esc(formatUsd(e.cumulative_pnl ?? 0));
     const pct = esc(formatPercent(e.pnl_percent ?? 0));
-    return `${date}: ${pnl} \\(${pct}\\) \\| Cum: ${cumulative}`;
+    return `${dot} ${date}: ${pnl} \\(${pct}\\) \\| Cum: ${cumulative}`;
   });
 
   return header + "\n" + rows.join("\n");
@@ -189,11 +214,11 @@ export function formatRevenue(entries: RevenueEntry[]): string {
 
 export function formatBalance(balances: TokenBalance[]): string {
   if (!balances || balances.length === 0) {
-    return escapeMarkdown("No token balances found.");
+    return escapeMarkdown("📭 No token balances found.");
   }
 
   const esc = escapeMarkdown;
-  const header = `*Wallet Balances*\n`;
+  const header = `👛 *Wallet Balances*\n`;
 
   const total = balances.reduce((sum, b) => sum + (b.balanceInUsd ?? 0), 0);
 
@@ -204,10 +229,10 @@ export function formatBalance(balances: TokenBalance[]): string {
       const symbol = esc(b.symbol || "???");
       const amount = esc(formatNumber(b.balance ?? 0, 4));
       const usd = esc(formatUsd(b.balanceInUsd ?? 0));
-      return `${symbol}: ${amount} \\(${usd}\\)`;
+      return `• ${symbol}: ${amount} \\(${usd}\\)`;
     });
 
-  const totalLine = `\n*Total:* ${esc(formatUsd(total))}`;
+  const totalLine = `\n💰 *Total:* ${esc(formatUsd(total))}`;
 
   return header + "\n" + rows.join("\n") + totalLine;
 }
@@ -215,7 +240,7 @@ export function formatBalance(balances: TokenBalance[]): string {
 // -- Pool formatting --
 
 export function formatPoolInfo(pool: PoolInfo | null): string {
-  if (!pool) return escapeMarkdown("Pool not found.");
+  if (!pool) return escapeMarkdown("📭 Pool not found.");
 
   const esc = escapeMarkdown;
 
@@ -223,23 +248,30 @@ export function formatPoolInfo(pool: PoolInfo | null): string {
   const fee = pool.feeInfo;
 
   const lines = [
-    `*Pool: ${esc(tokenNames)}*`,
+    `🏊 *Pool: ${esc(tokenNames)}*`,
     ``,
-    `Type: ${esc(pool.type || "N/A")}`,
+    `🏷 Type: ${esc(pool.type || "N/A")}`,
   ];
 
   if (fee) {
     lines.push(
-      `Base Fee: ${esc(formatPercent(fee.baseFeeRatePercentage ?? 0))}`,
-      `Max Fee: ${esc(formatPercent(fee.maxFeeRatePercentage ?? 0))}`,
-      `Dynamic Fee: ${esc(fee.dynamicFee ? "Yes" : "No")}`,
+      ``,
+      `💸 *Fees*`,
+      formatTree([
+        `Base: ${esc(formatPercent(fee.baseFeeRatePercentage ?? 0))}`,
+        `Max: ${esc(formatPercent(fee.maxFeeRatePercentage ?? 0))}`,
+        `Dynamic: ${esc(fee.dynamicFee ? "Yes" : "No")}`,
+      ]),
     );
   }
 
   lines.push(
     ``,
-    `Liquidity X: ${esc(formatNumber(pool.amountX ?? 0, 4))}`,
-    `Liquidity Y: ${esc(formatNumber(pool.amountY ?? 0, 4))}`,
+    `💧 *Liquidity*`,
+    formatTree([
+      `Token X: ${esc(formatNumber(pool.amountX ?? 0, 4))}`,
+      `Token Y: ${esc(formatNumber(pool.amountY ?? 0, 4))}`,
+    ]),
   );
 
   return lines.join("\n");
@@ -249,11 +281,11 @@ export function formatPoolInfo(pool: PoolInfo | null): string {
 
 export function formatDiscoverPools(pools: DiscoverPool[]): string {
   if (!pools || pools.length === 0) {
-    return escapeMarkdown("No pools found.");
+    return escapeMarkdown("📭 No pools found.");
   }
 
   const esc = escapeMarkdown;
-  const header = `*Top Pools by 24h Volume*\n`;
+  const header = `🔍 *Top Pools by 24h Volume*\n`;
 
   const rows = pools.map((p, i) => {
     const idx = esc(String(i + 1));
@@ -264,8 +296,8 @@ export function formatDiscoverPools(pools: DiscoverPool[]): string {
 
     return [
       `${idx}\\. *${pair}* \\| Bin Step: ${binStep}`,
-      `   Vol 24h: ${vol} \\| TVL: ${tvl}`,
-      `   Pool: \`${esc(p.pool || "N/A")}\``,
+      `   📊 Vol 24h: ${vol} \\| TVL: ${tvl}`,
+      `   🏊 Pool: \`${esc(p.pool || "N/A")}\``,
     ].join("\n");
   });
 

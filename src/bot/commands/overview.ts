@@ -12,7 +12,7 @@ export async function handleOverview(ctx: Context): Promise<void> {
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "Unknown error";
     console.error("[CMD] /overview failed:", errMsg);
-    await ctx.reply(`Failed to fetch overview: ${errMsg}`);
+    await ctx.reply(`⚠️ Failed to fetch overview: ${errMsg}`);
   }
 }
 
@@ -25,7 +25,7 @@ export async function handleRevenue(ctx: Context): Promise<void> {
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "Unknown error";
     console.error("[CMD] /revenue failed:", errMsg);
-    await ctx.reply(`Failed to fetch revenue: ${errMsg}`);
+    await ctx.reply(`⚠️ Failed to fetch revenue: ${errMsg}`);
   }
 }
 
@@ -38,6 +38,6 @@ export async function handleBalance(ctx: Context): Promise<void> {
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "Unknown error";
     console.error("[CMD] /balance failed:", errMsg);
-    await ctx.reply(`Failed to fetch balances: ${errMsg}`);
+    await ctx.reply(`⚠️ Failed to fetch balances: ${errMsg}`);
   }
 }

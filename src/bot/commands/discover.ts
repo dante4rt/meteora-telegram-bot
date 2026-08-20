@@ -16,7 +16,7 @@ export async function handleDiscover(ctx: Context): Promise<void> {
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "Unknown error";
     console.error("[CMD] /discover failed:", errMsg);
-    await ctx.reply(`Failed to discover pools: ${errMsg}`);
+    await ctx.reply(`⚠️ Failed to discover pools: ${errMsg}`);
   }
 }
 
@@ -28,7 +28,7 @@ export async function handlePool(ctx: Context): Promise<void> {
 
     if (!poolAddress) {
       await ctx.reply(
-        "Usage: `/pool <address>`\n\nProvide a pool address to look up\\.",
+        "ℹ️ Usage: `/pool <address>`\n\nProvide a pool address to look up\\.",
         { parse_mode: "MarkdownV2" },
       );
       return;
@@ -41,6 +41,6 @@ export async function handlePool(ctx: Context): Promise<void> {
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "Unknown error";
     console.error("[CMD] /pool failed:", errMsg);
-    await ctx.reply(`Failed to fetch pool info: ${errMsg}`);
+    await ctx.reply(`⚠️ Failed to fetch pool info: ${errMsg}`);
   }
 }

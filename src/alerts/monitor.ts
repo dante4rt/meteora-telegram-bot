@@ -4,7 +4,7 @@ import { lpAgentClient } from "../api/client";
 import { signTransactions } from "../api/signer";
 import { config } from "../config";
 import { Position } from "../api/types";
-import { escapeMarkdown, formatUsd, formatPercent } from "../bot/formatters";
+import { escapeMarkdown, formatUsd, formatPercent, rangeIndicator } from "../bot/formatters";
 
 interface PositionState {
   pnlPercent: number;
@@ -126,8 +126,7 @@ export class PositionMonitor {
     }
 
     if (allAlerts.length > 0) {
-      const header = escapeMarkdown("--- Position Alerts ---");
-      const message = `*${header}*\n\n${allAlerts.join("\n\n")}`;
+      const message = `🔔 *Position Alerts*\n\n${allAlerts.join("\n\n")}`;
       await this.sendAlert(message);
     }
   }
@@ -144,7 +143,7 @@ export class PositionMonitor {
     if (positions.length === 0) return;
 
     const lines: string[] = [
-      `*${escapeMarkdown("[Auto Update]")}*`,
+      `🔄 *Auto Update*`,
       ``,
     ];
 
@@ -155,15 +154,16 @@ export class PositionMonitor {
           ? `${p.tokenName0}/${p.tokenName1}`
           : p.pairName || "Unknown";
 
+      const pnlPercent = p.pnl?.percent ?? 0;
+      const trend = pnlPercent >= 0 ? "📈" : "📉";
       const value = formatUsd(p.currentValue ?? p.value ?? 0);
-      const pnlPct = formatPercent(p.pnl?.percent ?? 0);
-      const rangeStatus = p.inRange ? "[IN RANGE]" : "[OUT OF RANGE]";
+      const pnlPct = formatPercent(pnlPercent);
       const fees = formatUsd(p.uncollectedFee ?? 0);
       const dpr = formatPercent(p.dpr ?? 0);
 
       lines.push(
-        `${escapeMarkdown(pair)} \\| ${escapeMarkdown(value)} \\| ${escapeMarkdown(pnlPct)} \\| ${escapeMarkdown(rangeStatus)}`,
-        `Fees: ${escapeMarkdown(fees)} \\| DPR: ${escapeMarkdown(dpr)}`,
+        `${trend} *${escapeMarkdown(pair)}* \\| ${escapeMarkdown(value)} \\| ${escapeMarkdown(pnlPct)} \\| ${escapeMarkdown(rangeIndicator(p.inRange))}`,
+        `💵 Fees: ${escapeMarkdown(fees)} \\| 📊 DPR: ${escapeMarkdown(dpr)}`,
         ``,
       );
     }
@@ -184,8 +184,8 @@ export class PositionMonitor {
     const { autoTpPercent, autoSlPercent } = config.alerts;
     const pnl = current.pnlPercent;
 
-    const isTp = pnl >= autoTpPercent;
-    const isSl = pnl <= autoSlPercent;
+    const isTp = autoTpPercent !== undefined && pnl >= autoTpPercent;
+    const isSl = autoSlPercent !== undefined && pnl <= autoSlPercent;
 
     if (!isTp && !isSl) return;
 
@@ -199,16 +199,17 @@ export class PositionMonitor {
         : position.pairName || "Unknown";
 
     const triggerType = isTp ? "TP" : "SL";
+    const triggerIcon = isTp ? "🎯" : "🛑";
     const pnlStr = formatPercent(pnl);
 
     if (!config.solanaPrivateKey) {
       const esc = escapeMarkdown;
       const msg = [
-        `*${esc(`Auto ${triggerType} Triggered`)}*`,
+        `${triggerIcon} *${esc(`Auto ${triggerType} Triggered`)}*`,
         ``,
         `${esc(pair)} at ${esc(pnlStr)}`,
         ``,
-        `${esc("SOLANA_PRIVATE_KEY not set. Close manually.")}`,
+        `⚠️ ${esc("SOLANA_PRIVATE_KEY not set. Close manually.")}`,
       ].join("\n");
 
       await this.sendAlert(msg);
@@ -218,10 +219,10 @@ export class PositionMonitor {
     // Notify before closing
     const esc = escapeMarkdown;
     const preMsg = [
-      `*${esc(`Auto ${triggerType} Triggered`)}*`,
+      `${triggerIcon} *${esc(`Auto ${triggerType} Triggered`)}*`,
       ``,
       `${esc(pair)} at ${esc(pnlStr)}`,
-      `${esc("Closing position...")}`,
+      `⏳ ${esc("Closing position...")}`,
     ].join("\n");
 
     await this.sendAlert(preMsg);
@@ -257,12 +258,12 @@ export class PositionMonitor {
       const solscanUrl = `https://solscan.io/tx/${sig}`;
 
       const successMsg = [
-        `*${esc(`Auto ${triggerType} Complete`)}*`,
+        `✅ *${esc(`Auto ${triggerType} Complete`)}*`,
         ``,
         `${esc(pair)} closed at ${esc(pnlStr)}`,
         `Method: ${esc(result.method || "JITO")}`,
         ``,
-        `[View on Solscan](${esc(solscanUrl)})`,
+        `[🔗 View on Solscan](${esc(solscanUrl)})`,
       ].join("\n");
 
       await this.sendAlert(successMsg);
@@ -272,12 +273,12 @@ export class PositionMonitor {
       console.error(`[PositionMonitor] Auto ${triggerType} failed for ${pair}:`, errMsg);
 
       const failMsg = [
-        `*${esc(`Auto ${triggerType} Failed`)}*`,
+        `❌ *${esc(`Auto ${triggerType} Failed`)}*`,
         ``,
         `${esc(pair)} at ${esc(pnlStr)}`,
         `Error: ${esc(errMsg)}`,
         ``,
-        `${esc("Close manually with /close")}`,
+        `👉 ${esc("Close manually with /close")}`,
       ].join("\n");
 
       await this.sendAlert(failMsg);
@@ -387,9 +388,19 @@ export class PositionMonitor {
     return alerts;
   }
 
+  private static readonly ALERT_ICONS: Record<string, string> = {
+    "PnL Above Upper Threshold": "📈",
+    "PnL Below Lower Threshold": "📉",
+    "Out of Range": "🔴",
+    "Back in Range": "🟢",
+    "Fee Milestone": "💰",
+    "DPR Drop": "📊",
+  };
+
   private formatAlert(pair: string, type: string, detail: string): string {
+    const icon = PositionMonitor.ALERT_ICONS[type] ?? "🔔";
     const escapedType = escapeMarkdown(type);
-    return `*${pair}* \\| _${escapedType}_\n${detail}`;
+    return `${icon} *${pair}* \\| _${escapedType}_\n${detail}`;
   }
 
   private async sendAlert(message: string): Promise<void> {

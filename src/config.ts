@@ -10,6 +10,16 @@ function optional(key: string, fallback: string): string {
   return process.env[key] || fallback;
 }
 
+// Distinguishes "not configured" from a real value -- optional() above can't
+// represent that, since it always falls back to a set default.
+function optionalNumber(key: string): number | undefined {
+  const val = process.env[key];
+  if (val === undefined || val.trim() === "") return undefined;
+  const n = Number(val);
+  if (!Number.isFinite(n)) throw new Error(`Invalid number for ${key}: "${val}"`);
+  return n;
+}
+
 export const config = {
   telegram: {
     botToken: required("TELEGRAM_BOT_TOKEN"),
@@ -29,7 +39,7 @@ export const config = {
     dprMin: Number(optional("ALERT_DPR_MIN", "1")),
     checkInterval: Number(optional("ALERT_CHECK_INTERVAL", "2")), // minutes
     positionUpdateInterval: Number(optional("POSITION_UPDATE_INTERVAL", "1")), // minutes
-    autoTpPercent: Number(optional("AUTO_TP_PERCENT", "10")),
-    autoSlPercent: Number(optional("AUTO_SL_PERCENT", "-15")),
+    autoTpPercent: optionalNumber("AUTO_TP_PERCENT"),
+    autoSlPercent: optionalNumber("AUTO_SL_PERCENT"),
   },
 } as const;

@@ -3,7 +3,7 @@ import { InlineKeyboard } from "grammy";
 import { lpAgentClient } from "../../api/client";
 import { config } from "../../config";
 import { signTransactions } from "../../api/signer";
-import { escapeMarkdown, formatUsd, formatPercent, formatNumber } from "../formatters";
+import { escapeMarkdown, formatUsd, formatPercent } from "../formatters";
 import { Position } from "../../api/types";
 
 // In-memory store for pending close operations (single-user, so a simple map works)
@@ -23,7 +23,7 @@ export async function handleClose(ctx: Context): Promise<void> {
     const positions = await lpAgentClient.getOpenPositions(config.wallet);
 
     if (positions.length === 0) {
-      await ctx.reply("No open positions to close.");
+      await ctx.reply("📭 No open positions to close.");
       return;
     }
 
@@ -46,9 +46,9 @@ export async function handleClose(ctx: Context): Promise<void> {
       keyboard.text(label, `close_select:${p.id}`).row();
     }
 
-    keyboard.text("Cancel", "close_cancel").row();
+    keyboard.text("❌ Cancel", "close_cancel").row();
 
-    await ctx.reply("Select a position to close:", {
+    await ctx.reply("👉 Select a position to close:", {
       reply_markup: keyboard,
     });
 
@@ -56,7 +56,7 @@ export async function handleClose(ctx: Context): Promise<void> {
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : "Unknown error";
     console.error("[CMD] /close failed:", errMsg);
-    await ctx.reply(`Failed to fetch positions: ${errMsg}`);
+    await ctx.reply(`⚠️ Failed to fetch positions: ${errMsg}`);
   }
 }
 
@@ -70,7 +70,7 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
     // Cancel
     if (data === "close_cancel") {
       pendingCloses.clear();
-      await ctx.editMessageText("Close cancelled.");
+      await ctx.editMessageText("❌ Close cancelled.");
       return;
     }
 
@@ -80,7 +80,7 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
       const pending = pendingCloses.get(positionId);
 
       if (!pending) {
-        await ctx.editMessageText("Position not found. Try /close again.");
+        await ctx.editMessageText("⚠️ Position not found. Try /close again.");
         return;
       }
 
@@ -101,24 +101,26 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Unknown error";
         console.error("[CMD] Quote failed:", msg);
-        await ctx.editMessageText(`Failed to get quote: ${msg}`);
+        await ctx.editMessageText(`⚠️ Failed to get quote: ${msg}`);
         pendingCloses.delete(positionId);
         return;
       }
 
       // Build confirmation message
       const esc = escapeMarkdown;
+      const pnlPercent = p.pnl?.percent ?? 0;
       const value = formatUsd(p.currentValue ?? p.value ?? 0);
-      const pnl = formatPercent(p.pnl?.percent ?? 0);
+      const pnl = formatPercent(pnlPercent);
       const fees = formatUsd(p.uncollectedFee ?? p.unCollectedFee ?? 0);
+      const trend = pnlPercent >= 0 ? "📈" : "📉";
 
       const lines = [
-        `*Close Position*`,
+        `❓ *Close Position*`,
         ``,
         `Pair: *${esc(pair)}*`,
-        `Value: ${esc(value)}`,
-        `PnL: ${esc(pnl)}`,
-        `Unclaimed Fees: ${esc(fees)}`,
+        `💰 Value: ${esc(value)}`,
+        `${trend} PnL: ${esc(pnl)}`,
+        `💵 Unclaimed Fees: ${esc(fees)}`,
         ``,
         `Action: Close 100% and swap to SOL`,
         ``,
@@ -128,8 +130,8 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
       pending.step = "confirm";
 
       const confirmKeyboard = new InlineKeyboard()
-        .text("Confirm Close", `close_confirm:${positionId}`)
-        .text("Cancel", "close_cancel");
+        .text("✅ Confirm Close", `close_confirm:${positionId}`)
+        .text("❌ Cancel", "close_cancel");
 
       await ctx.editMessageText(lines.join("\n"), {
         parse_mode: "MarkdownV2",
@@ -144,7 +146,7 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
       const pending = pendingCloses.get(positionId);
 
       if (!pending || pending.step !== "confirm") {
-        await ctx.editMessageText("Session expired. Try /close again.");
+        await ctx.editMessageText("⚠️ Session expired. Try /close again.");
         return;
       }
 
@@ -156,7 +158,7 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
           : p.pairName || "Unknown";
 
       console.info(`[CMD] Closing position: ${pair} (${positionId})`);
-      await ctx.editMessageText(`Closing ${pair}... generating transaction.`);
+      await ctx.editMessageText(`⏳ Closing ${pair}... generating transaction.`);
 
       // Step 1: Generate close transaction
       let txData;
@@ -176,7 +178,7 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Unknown error";
         console.error("[CMD] Generate TX failed:", msg);
-        await ctx.editMessageText(`Failed to generate transaction: ${msg}`);
+        await ctx.editMessageText(`⚠️ Failed to generate transaction: ${msg}`);
         pendingCloses.delete(positionId);
         return;
       }
@@ -185,7 +187,7 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
       let signedCloseTxs: string[];
       let signedSwapTxs: string[] | undefined;
       try {
-        await ctx.editMessageText(`Closing ${pair}... signing transactions.`);
+        await ctx.editMessageText(`⏳ Closing ${pair}... signing transactions.`);
         signedCloseTxs = signTransactions(txData.closeTxsWithJito ?? []);
         if (txData.swapTxsWithJito?.length) {
           signedSwapTxs = signTransactions(txData.swapTxsWithJito);
@@ -193,14 +195,14 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Unknown error";
         console.error("[CMD] Signing failed:", msg);
-        await ctx.editMessageText(`Failed to sign transactions: ${msg}`);
+        await ctx.editMessageText(`⚠️ Failed to sign transactions: ${msg}`);
         pendingCloses.delete(positionId);
         return;
       }
 
       // Step 3: Submit and land
       try {
-        await ctx.editMessageText(`Closing ${pair}... submitting transaction.`);
+        await ctx.editMessageText(`⏳ Closing ${pair}... submitting transaction.`);
         const result = await lpAgentClient.submitZapOut({
           lastValidBlockHeight: txData.lastValidBlockHeight,
           closeTxsWithJito: signedCloseTxs,
@@ -214,12 +216,12 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
         const solscanUrl = `https://solscan.io/tx/${sig}`;
 
         const successLines = [
-          `*Position Closed*`,
+          `✅ *Position Closed*`,
           ``,
           `Pair: *${esc(pair)}*`,
           `Method: ${esc(result.method || "JITO")}`,
           ``,
-          `[View on Solscan](${esc(solscanUrl)})`,
+          `[🔗 View on Solscan](${esc(solscanUrl)})`,
         ];
 
         await ctx.editMessageText(successLines.join("\n"), {
@@ -229,7 +231,7 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Unknown error";
         console.error("[CMD] Submit TX failed:", msg);
-        await ctx.editMessageText(`Failed to submit transaction: ${msg}`);
+        await ctx.editMessageText(`⚠️ Failed to submit transaction: ${msg}`);
       }
 
       pendingCloses.delete(positionId);
@@ -240,7 +242,7 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
     console.error("[CMD] Close callback error:", errMsg);
     // Can't editMessageText if the error is in answerCallbackQuery
     try {
-      await ctx.editMessageText(`Error: ${errMsg}`);
+      await ctx.editMessageText(`⚠️ Error: ${errMsg}`);
     } catch {
       // ignore
     }
