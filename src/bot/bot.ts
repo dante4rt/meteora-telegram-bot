@@ -1,6 +1,6 @@
 import { Bot } from "grammy";
 import { config } from "../config";
-import { handlePositions, handleHistory } from "./commands/positions";
+import { handlePositions, handleHistory, handleHistoryPageCallback } from "./commands/positions";
 import { handleOverview, handleRevenue, handleBalance } from "./commands/overview";
 import { handleDiscover, handlePool } from "./commands/discover";
 import { handleClose, handleCloseCallback } from "./commands/close";
@@ -45,11 +45,14 @@ export function createBot(): Bot {
   bot.command("pool", handlePool);
   bot.command("close", handleClose);
 
-  // Handle inline keyboard callbacks for /close flow
+  // Handle inline keyboard callbacks for /close and /history flows
   bot.on("callback_query:data", async (ctx, next) => {
     const data = ctx.callbackQuery.data;
     if (data.startsWith("close_")) {
       return handleCloseCallback(ctx);
+    }
+    if (data.startsWith("history_page:")) {
+      return handleHistoryPageCallback(ctx);
     }
     return next();
   });

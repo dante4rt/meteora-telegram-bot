@@ -11,7 +11,7 @@ Telegram bot for monitoring and managing Meteora DLMM LP positions. View positio
 | Command | Description |
 |---------|-------------|
 | `/positions` | Open LP positions with PnL, fees, range status |
-| `/history` | Last 10 closed positions |
+| `/history` | Closed positions, paginated 5 per page |
 | `/overview` | Portfolio metrics (total PnL, win rate, APR) |
 | `/revenue` | Daily/weekly/monthly revenue breakdown |
 | `/balance` | Wallet token balances |
