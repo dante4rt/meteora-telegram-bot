@@ -10,7 +10,42 @@ import { Position } from "../../api/types";
 const pendingCloses = new Map<string, {
   position: Position;
   step: "select" | "confirm";
+  confirmedAt?: number;
 }>();
+
+const CONFIRM_TTL_MS = 2 * 60_000;
+
+// Shared by /close and the auto-update broadcast -- registers each position for the
+// close_select/close_confirm callback flow and returns one button per position.
+export function buildCloseKeyboard(positions: Position[]): InlineKeyboard {
+  // Prune positions no longer open -- otherwise a stale broadcast button proceeds
+  // to a live quote call for a position that's already closed.
+  const activeIds = new Set(positions.map((p) => p.id));
+  for (const id of pendingCloses.keys()) {
+    if (!activeIds.has(id)) pendingCloses.delete(id);
+  }
+
+  const keyboard = new InlineKeyboard();
+  for (const p of positions) {
+    const pair = p.pairName?.includes("/")
+      ? p.pairName
+      : (p.tokenName0 && p.tokenName1)
+        ? `${p.tokenName0}/${p.tokenName1}`
+        : p.pairName || "Unknown";
+
+    const value = formatUsd(p.currentValue ?? p.value ?? 0);
+    const pnl = formatPercent(p.pnl?.percent ?? 0);
+    const label = `${pair} | ${value} | ${pnl}`;
+
+    // Preserve an in-progress confirm step -- this runs on every auto-update
+    // tick too, and would otherwise clobber a user mid-confirm back to "select".
+    const existing = pendingCloses.get(p.id);
+    pendingCloses.set(p.id, { position: p, step: existing?.step ?? "select" });
+
+    keyboard.text(label, `close_select:${p.id}`).row();
+  }
+  return keyboard;
+}
 
 export async function handleClose(ctx: Context): Promise<void> {
   try {
@@ -27,25 +62,7 @@ export async function handleClose(ctx: Context): Promise<void> {
       return;
     }
 
-    // Build inline keyboard with position buttons
-    const keyboard = new InlineKeyboard();
-    for (const p of positions) {
-      const pair = p.pairName?.includes("/")
-        ? p.pairName
-        : (p.tokenName0 && p.tokenName1)
-          ? `${p.tokenName0}/${p.tokenName1}`
-          : p.pairName || "Unknown";
-
-      const value = formatUsd(p.currentValue ?? p.value ?? 0);
-      const pnl = formatPercent(p.pnl?.percent ?? 0);
-      const label = `${pair} | ${value} | ${pnl}`;
-
-      // Store position data for callback
-      pendingCloses.set(p.id, { position: p, step: "select" });
-
-      keyboard.text(label, `close_select:${p.id}`).row();
-    }
-
+    const keyboard = buildCloseKeyboard(positions);
     keyboard.text("❌ Cancel", "close_cancel").row();
 
     await ctx.reply("👉 Select a position to close:", {
@@ -127,7 +144,10 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
         `Are you sure\\?`,
       ];
 
-      pending.step = "confirm";
+      // Write through the map, not the retrieved reference -- a cron tick can
+      // replace the map entry while the quote fetch above is in flight, which
+      // would otherwise orphan this mutation and leave the map at "select".
+      pendingCloses.set(positionId, { position: p, step: "confirm", confirmedAt: Date.now() });
 
       const confirmKeyboard = new InlineKeyboard()
         .text("✅ Confirm Close", `close_confirm:${positionId}`)
@@ -144,8 +164,9 @@ export async function handleCloseCallback(ctx: Context): Promise<void> {
     if (data.startsWith("close_confirm:")) {
       const positionId = data.replace("close_confirm:", "");
       const pending = pendingCloses.get(positionId);
+      const isExpired = pending?.confirmedAt !== undefined && Date.now() - pending.confirmedAt > CONFIRM_TTL_MS;
 
-      if (!pending || pending.step !== "confirm") {
+      if (!pending || pending.step !== "confirm" || isExpired) {
         await ctx.editMessageText("⚠️ Session expired. Try /close again.");
         return;
       }

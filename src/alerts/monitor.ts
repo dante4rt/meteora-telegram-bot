@@ -5,6 +5,7 @@ import { signTransactions } from "../api/signer";
 import { config } from "../config";
 import { Position } from "../api/types";
 import { escapeMarkdown, formatUsd, formatPercent, rangeIndicator } from "../bot/formatters";
+import { buildCloseKeyboard } from "../bot/commands/close";
 
 interface PositionState {
   pnlPercent: number;
@@ -168,9 +169,14 @@ export class PositionMonitor {
       );
     }
 
+    // Close requires a signing key -- omit the keyboard entirely rather than
+    // offer a button that would fail cryptically at the signing step.
+    const keyboard = config.solanaPrivateKey ? buildCloseKeyboard(positions) : undefined;
+
     try {
       await this.bot.api.sendMessage(config.telegram.chatId, lines.join("\n"), {
         parse_mode: "MarkdownV2",
+        reply_markup: keyboard,
       });
     } catch (err) {
       console.error("[PositionMonitor] failed to send position update:", err);
