@@ -254,3 +254,31 @@ export interface ZapOutLandResponse {
   method: string;
   signature: string;
 }
+
+// -- Claim Fee types --
+
+export interface ClaimFeeTxRequest {
+  position_id: string;
+  owner: string;
+  slippage_bps: number;
+  swapToNative?: boolean;
+  provider?: "OKX" | "JUPITER_ULTRA";
+  type?: "meteora" | "meteora_damm_v2";
+}
+
+export interface ClaimFeeTxResponse {
+  lastValidBlockHeight: number;
+  claimTxsWithJito: string[];
+  swapTxsWithJito: string[];
+}
+
+export interface ClaimFeeLandRequest {
+  lastValidBlockHeight: number;
+  claimTxsWithJito: string[];
+  swapTxsWithJito?: string[];
+}
+
+export interface ClaimFeeLandResponse {
+  method: string;
+  signature: string;
+}

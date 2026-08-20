@@ -134,7 +134,7 @@ docker run -d --env-file .env --name meteora-bot meteora-bot
 
 ## Rate Limiting
 
-The API client tracks request timestamps and queues anything beyond 5 RPM. The alert monitor uses ~0.5 RPM (1 call every 2 minutes), leaving room for manual commands.
+The API client tracks request timestamps and queues anything beyond 5 RPM. Background polling (alert check + auto-update, coalesced when their intervals overlap) uses ~1 RPM at the default 1-minute update interval. A `/close` costs 3-5 of the 5 RPM budget on its own (quote, optional claim-fee pair, zap-out pair) -- expect queued delays if you fire commands while a close is in flight.
 
 ## Stack
 

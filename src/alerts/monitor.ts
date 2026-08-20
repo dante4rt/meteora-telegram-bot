@@ -5,7 +5,14 @@ import { signTransactions } from "../api/signer";
 import { config } from "../config";
 import { Position } from "../api/types";
 import { escapeMarkdown, formatUsd, formatPercent, rangeIndicator } from "../bot/formatters";
-import { buildCloseKeyboard } from "../bot/commands/close";
+import {
+  buildCloseKeyboard,
+  claimAndSwapFees,
+  FeeClaimResult,
+  finishPositionClose,
+  isAmbiguousSubmissionError,
+  tryBeginPositionClose,
+} from "../bot/commands/close";
 
 interface PositionState {
   pnlPercent: number;
@@ -233,16 +240,29 @@ export class PositionMonitor {
 
     await this.sendAlert(preMsg);
 
+    if (!tryBeginPositionClose(position.id)) {
+      this.tpSlTriggered.delete(position.id);
+      return;
+    }
+
+    let feeClaimResult: FeeClaimResult = { outcome: "skipped" };
+    let closeReservation: Awaited<ReturnType<typeof lpAgentClient.reserveSlots>> | undefined;
+    let submissionStarted = false;
+
     try {
+      // Step 0: Claim + swap accrued fees to SOL (best effort, doesn't block the close)
+      feeClaimResult = await claimAndSwapFees(position.id, current.uncollectedFee);
+
       // Step 1: Generate close TX
+      closeReservation = await lpAgentClient.reserveSlots(2);
       const txData = await lpAgentClient.generateZapOutTx({
         position_id: position.id,
         bps: 10000,
         owner: config.wallet,
         slippage_bps: 500,
-        output: "allToken1",
+        output: "allBaseToken", // swap everything to SOL -- allToken1 assumes token1 is SOL, which isn't guaranteed per-pool
         provider: "JUPITER_ULTRA",
-      });
+      }, closeReservation);
 
       console.info(`[PositionMonitor] TX generated: closeTxs=${txData.closeTxsWithJito?.length ?? 0}, swapTxs=${txData.swapTxsWithJito?.length ?? 0}`);
 
@@ -254,43 +274,72 @@ export class PositionMonitor {
       }
 
       // Step 3: Submit
+      submissionStarted = true;
       const result = await lpAgentClient.submitZapOut({
         lastValidBlockHeight: txData.lastValidBlockHeight,
         closeTxsWithJito: signedCloseTxs,
         swapTxsWithJito: signedSwapTxs,
-      });
+      }, closeReservation);
+      lpAgentClient.releaseSlots(closeReservation);
+      closeReservation = undefined;
 
       const sig = result.signature;
       const solscanUrl = `https://solscan.io/tx/${sig}`;
 
-      const successMsg = [
+      const successLines = [
         `✅ *${esc(`Auto ${triggerType} Complete`)}*`,
         ``,
         `${esc(pair)} closed at ${esc(pnlStr)}`,
         `Method: ${esc(result.method || "JITO")}`,
         ``,
         `[🔗 View on Solscan](${esc(solscanUrl)})`,
-      ].join("\n");
+      ];
 
-      await this.sendAlert(successMsg);
+      if (feeClaimResult.outcome === "claimed") {
+        const feeClaimUrl = `https://solscan.io/tx/${feeClaimResult.signature}`;
+        successLines.push(`[🔗 View Fee Claim](${esc(feeClaimUrl)})`);
+      } else if (feeClaimResult.outcome === "failed") {
+        successLines.push(``, `⚠️ Fee claim failed \\-\\- check wallet for unswapped tokens\\.`);
+      }
+
+      const successMsg = successLines.join("\n");
+
+      finishPositionClose(position.id);
+      try {
+        await this.sendAlert(successMsg);
+      } catch (notifyError) {
+        console.error(`[PositionMonitor] Auto ${triggerType} completion alert failed:`, notifyError);
+      }
       console.info(`[PositionMonitor] Auto ${triggerType} closed ${pair} (${position.id}). Sig: ${sig}`);
     } catch (err) {
+      if (closeReservation) lpAgentClient.releaseSlots(closeReservation);
       const errMsg = err instanceof Error ? err.message : "Unknown error";
       console.error(`[PositionMonitor] Auto ${triggerType} failed for ${pair}:`, errMsg);
 
-      const failMsg = [
+      const failLines = [
         `❌ *${esc(`Auto ${triggerType} Failed`)}*`,
         ``,
         `${esc(pair)} at ${esc(pnlStr)}`,
         `Error: ${esc(errMsg)}`,
         ``,
         `👉 ${esc("Close manually with /close")}`,
-      ].join("\n");
+      ];
 
-      await this.sendAlert(failMsg);
+      if (feeClaimResult.outcome === "claimed") {
+        failLines.push(``, `[🔗 Fees were already claimed and swapped](https://solscan.io/tx/${feeClaimResult.signature})`);
+      } else if (feeClaimResult.outcome === "failed") {
+        failLines.push(``, `⚠️ Fee claim also failed \\-\\- check wallet for unswapped tokens\\.`);
+      }
 
       // Allow retry on next check cycle since the position is still open
-      this.tpSlTriggered.delete(position.id);
+      // Only pre-submission failures are safe to retry automatically. A landing
+      // error may be ambiguous, so the shared close guard remains held.
+      if (!submissionStarted || !isAmbiguousSubmissionError(err)) {
+        finishPositionClose(position.id);
+        this.tpSlTriggered.delete(position.id);
+      }
+
+      await this.sendAlert(failLines.join("\n"));
     }
   }
 

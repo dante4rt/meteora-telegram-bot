@@ -17,6 +17,10 @@ import type {
   ZapOutTxResponse,
   ZapOutLandRequest,
   ZapOutLandResponse,
+  ClaimFeeTxRequest,
+  ClaimFeeTxResponse,
+  ClaimFeeLandRequest,
+  ClaimFeeLandResponse,
 } from "./types";
 
 function log(level: "info" | "warn" | "error", msg: string, meta?: Record<string, unknown>) {
@@ -27,6 +31,10 @@ function log(level: "info" | "warn" | "error", msg: string, meta?: Record<string
   } else {
     console[level](`${prefix} ${msg}`);
   }
+}
+
+export interface RateLimitReservation {
+  remaining: number;
 }
 
 // API returns many numeric fields as strings. This normalizes them to actual numbers.
@@ -54,6 +62,7 @@ function normalizePosition(raw: Position): Position {
 class LPAgentClient {
   private http: AxiosInstance;
   private requestTimestamps: number[] = [];
+  private reservedSlotCount = 0;
   private queue: Array<{
     resolve: (value: void) => void;
     reject: (reason: unknown) => void;
@@ -99,7 +108,51 @@ class LPAgentClient {
 
   // --- Rate limiter ---
 
-  private async waitForSlot(): Promise<void> {
+  // Waits until `count` slots will be free before starting a generate+submit
+  // pair, so a rate-limit stall never lands between them -- submitting late
+  // risks the blockhash expiring on an already-signed transaction.
+  async reserveSlots(count: number): Promise<RateLimitReservation> {
+    const limit = config.lpAgent.rateLimit;
+    const window = 60_000;
+
+    if (!Number.isInteger(count) || count < 1 || count > limit) {
+      throw new Error(`Rate-limit reservation must be between 1 and ${limit} slots`);
+    }
+
+    while (true) {
+      const now = Date.now();
+      this.requestTimestamps = this.requestTimestamps.filter((t) => now - t < window);
+
+      const deficit = this.requestTimestamps.length + this.reservedSlotCount + count - limit;
+      if (deficit <= 0) {
+        this.reservedSlotCount += count;
+        return { remaining: count };
+      }
+
+      const target = this.requestTimestamps[deficit - 1];
+      const waitMs = target ? Math.max(window - (now - target) + 50, 100) : 100;
+      log("warn", `Reserving ${count} rate-limit slots for an atomic tx pair (wait ${waitMs}ms)`);
+      await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+    }
+  }
+
+  releaseSlots(reservation: RateLimitReservation): void {
+    this.reservedSlotCount -= reservation.remaining;
+    reservation.remaining = 0;
+  }
+
+  private async waitForSlot(reservation?: RateLimitReservation): Promise<void> {
+    if (reservation?.remaining) {
+      reservation.remaining -= 1;
+      this.reservedSlotCount -= 1;
+      this.requestTimestamps.push(Date.now());
+      return;
+    }
+
+    if (reservation) {
+      throw new Error("Atomic transaction exhausted its reserved rate-limit slots");
+    }
+
     const limit = config.lpAgent.rateLimit;
     const window = 60_000;
     const now = Date.now();
@@ -108,7 +161,7 @@ class LPAgentClient {
       (t) => now - t < window,
     );
 
-    if (this.requestTimestamps.length < limit) {
+    if (this.requestTimestamps.length + this.reservedSlotCount < limit) {
       this.requestTimestamps.push(Date.now());
       return;
     }
@@ -129,21 +182,20 @@ class LPAgentClient {
     this.draining = true;
 
     setTimeout(() => {
-      const next = this.queue.shift();
-      if (next) {
-        const now = Date.now();
-        this.requestTimestamps = this.requestTimestamps.filter(
-          (t) => now - t < 60_000,
-        );
-        this.requestTimestamps.push(now);
-        next.resolve();
+      const now = Date.now();
+      this.requestTimestamps = this.requestTimestamps.filter(
+        (t) => now - t < 60_000,
+      );
+
+      if (this.requestTimestamps.length + this.reservedSlotCount < config.lpAgent.rateLimit) {
+        const next = this.queue.shift();
+        if (next) {
+          this.requestTimestamps.push(now);
+          next.resolve();
+        }
       }
 
       if (this.queue.length > 0) {
-        const now = Date.now();
-        this.requestTimestamps = this.requestTimestamps.filter(
-          (t) => now - t < 60_000,
-        );
         const oldest = this.requestTimestamps[0];
         const waitMs = oldest ? 60_000 - (now - oldest) + 50 : 0;
         this.drainQueue(Math.max(waitMs, 100));
@@ -155,10 +207,18 @@ class LPAgentClient {
 
   // --- Retry with exponential backoff ---
 
-  private async withRetry<T>(fn: () => Promise<T>, label: string): Promise<T> {
-    const maxRetries = 3;
+  private async withRetry<T>(
+    fn: () => Promise<T>,
+    label: string,
+    reservation?: RateLimitReservation,
+  ): Promise<T> {
+    // Atomic transaction calls get one attempt: their two reserved slots are
+    // specifically the generate + submit pair, and retries must not consume the
+    // submit slot or introduce a blockhash-expiry wait between those calls.
+    const maxRetries = reservation ? 1 : 3;
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       try {
+        await this.waitForSlot(reservation);
         return await fn();
       } catch (err: unknown) {
         const axiosErr = err as AxiosError;
@@ -179,7 +239,6 @@ class LPAgentClient {
     if (this.openPositionsInFlight) return this.openPositionsInFlight;
 
     this.openPositionsInFlight = (async () => {
-      await this.waitForSlot();
       const { data } = await this.withRetry(
         () => this.http.get<ApiResponse<Position[]>>("/lp-positions/opening", { params: { owner } }),
         "getOpenPositions",
@@ -199,7 +258,6 @@ class LPAgentClient {
     page = 1,
     limit = 10,
   ): Promise<{ data: Position[]; pagination: Pagination }> {
-    await this.waitForSlot();
     const { data } = await this.withRetry(
       () => this.http.get<PaginatedResponse<Position>>("/lp-positions/historical", { params: { owner, page, limit } }),
       "getHistoricalPositions",
@@ -219,7 +277,6 @@ class LPAgentClient {
   }
 
   async getOverview(owner: string, protocol?: string): Promise<Overview | null> {
-    await this.waitForSlot();
     const { data } = await this.withRetry(
       () => this.http.get<ApiResponse<Overview[]>>("/lp-positions/overview", { params: { owner, protocol } }),
       "getOverview",
@@ -235,7 +292,6 @@ class LPAgentClient {
     period?: "day" | "week" | "month",
     range?: "7D" | "1M",
   ): Promise<RevenueEntry[]> {
-    await this.waitForSlot();
     const { data } = await this.withRetry(
       () => this.http.get<ApiResponse<RevenueEntry[]>>(`/lp-positions/revenue/${owner}`, { params: { period, range } }),
       "getRevenue",
@@ -244,7 +300,6 @@ class LPAgentClient {
   }
 
   async getLogs(position?: string, owner?: string): Promise<PositionLog[]> {
-    await this.waitForSlot();
     const { data } = await this.withRetry(
       () => this.http.get<ApiResponse<PositionLog[]>>("/lp-positions/logs", { params: { position, owner } }),
       "getLogs",
@@ -253,7 +308,6 @@ class LPAgentClient {
   }
 
   async getTokenBalances(owner: string): Promise<TokenBalance[]> {
-    await this.waitForSlot();
     const { data } = await this.withRetry(
       () => this.http.get<ApiResponse<TokenBalance[]>>("/token/balance", { params: { owner } }),
       "getTokenBalances",
@@ -262,7 +316,6 @@ class LPAgentClient {
   }
 
   async getPoolInfo(poolId: string): Promise<PoolInfo | null> {
-    await this.waitForSlot();
     const { data } = await this.withRetry(
       () => this.http.get<ApiResponse<PoolInfo>>(`/pools/${poolId}/info`),
       "getPoolInfo",
@@ -276,7 +329,6 @@ class LPAgentClient {
     search?: string;
     min_24h_vol?: number;
   }): Promise<{ data: DiscoverPool[]; pagination: Pagination }> {
-    await this.waitForSlot();
     const { data } = await this.withRetry(
       () => this.http.get<FlatPaginatedResponse<DiscoverPool>>("/pools/discover", { params }),
       "discoverPools",
@@ -297,7 +349,6 @@ class LPAgentClient {
   // --- Zap-Out methods ---
 
   async getZapOutQuote(positionId: string, bps: number): Promise<ZapOutQuote> {
-    await this.waitForSlot();
     const { data } = await this.withRetry(
       () => this.http.post<ApiResponse<ZapOutQuote>>("/position/decrease-quotes", { id: positionId, bps }),
       "getZapOutQuote",
@@ -305,20 +356,40 @@ class LPAgentClient {
     return data.data ?? {};
   }
 
-  async generateZapOutTx(params: ZapOutTxRequest): Promise<ZapOutTxResponse> {
-    await this.waitForSlot();
+  async generateZapOutTx(params: ZapOutTxRequest, reservation?: RateLimitReservation): Promise<ZapOutTxResponse> {
     const { data } = await this.withRetry(
       () => this.http.post<ApiResponse<ZapOutTxResponse>>("/position/decrease-tx", params),
       "generateZapOutTx",
+      reservation,
     );
     return data.data;
   }
 
-  async submitZapOut(params: ZapOutLandRequest): Promise<ZapOutLandResponse> {
-    await this.waitForSlot();
+  async submitZapOut(params: ZapOutLandRequest, reservation?: RateLimitReservation): Promise<ZapOutLandResponse> {
     const { data } = await this.withRetry(
       () => this.http.post<ApiResponse<ZapOutLandResponse>>("/position/landing-decrease-tx", params),
       "submitZapOut",
+      reservation,
+    );
+    return data.data;
+  }
+
+  // --- Claim Fee methods --- (decrease-tx only swaps withdrawn liquidity, never accrued fees)
+
+  async generateClaimFeeTx(params: ClaimFeeTxRequest, reservation?: RateLimitReservation): Promise<ClaimFeeTxResponse> {
+    const { data } = await this.withRetry(
+      () => this.http.post<ApiResponse<ClaimFeeTxResponse>>("/position/claim-fee-tx", params),
+      "generateClaimFeeTx",
+      reservation,
+    );
+    return data.data;
+  }
+
+  async submitClaimFee(params: ClaimFeeLandRequest, reservation?: RateLimitReservation): Promise<ClaimFeeLandResponse> {
+    const { data } = await this.withRetry(
+      () => this.http.post<ApiResponse<ClaimFeeLandResponse>>("/position/landing-claim-fee-tx", params),
+      "submitClaimFee",
+      reservation,
     );
     return data.data;
   }
